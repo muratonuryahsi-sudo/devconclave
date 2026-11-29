@@ -98,6 +98,18 @@ def _section_name(part: str) -> str:
     return _unquote(f'"{m.group(1)}"') if m and "\\" in m.group(1) else (m.group(1) if m else header)
 
 
+def _all_names(part: str) -> set[str]:
+    """Every path a diff section touches: old and new name of renames/copies."""
+    names = {_section_name(part)}
+    for line in part.splitlines()[1:10]:
+        for marker, side in (("--- ", "a/"), ("+++ ", "b/"), ("rename from ", ""), ("rename to ", ""),
+                             ("copy from ", ""), ("copy to ", "")):
+            if line.startswith(marker) and line[len(marker):] != "/dev/null":
+                name = _unquote(line[len(marker):])
+                names.add(name[len(side):] if side and name.startswith(side) else name)
+    return names
+
+
 def _sections(diff: str) -> list[tuple[str, str]]:
     """Split a diff into (path, text) per file. Never drops a section."""
     out = []
@@ -117,8 +129,8 @@ def blocked_patterns(root: Path) -> list[str]:
     if cfg.exists():
         try:
             return load_config(cfg).blocked
-        except ConfigError:
-            pass
+        except ConfigError as e:  # never fall back silently: the user's blocked paths would be ignored
+            raise ContextError(f"{CONFIG_NAME} is invalid, fix it first: {e}") from e
     return list(DEFAULT_BLOCKED)
 
 
@@ -127,8 +139,10 @@ def filter_diff(diff: str, extra_ignore: list[str] | None = None) -> tuple[str, 
     patterns = LOCKFILES + DEFAULT_BLOCKED + list(extra_ignore or [])
     kept, dropped = [], []
     for name, part in _sections(diff):
-        base = name.rsplit("/", 1)[-1]
-        if any(_matches(name, p) or fnmatch.fnmatchcase(base, p) for p in patterns):
+        names = _all_names(part)  # a renamed .env must not slip through under its new name
+        hit = any(_matches(n, p) for n in names for p in patterns)
+        hit = hit or any(fnmatch.fnmatchcase(n.rsplit("/", 1)[-1], lf) for n in names for lf in LOCKFILES)
+        if hit:
             dropped.append(name)
         else:
             kept.append(part)
@@ -183,6 +197,19 @@ def gather(root: Path, *, pr: str | None = None, base: str = "main", ignore: lis
             "ci": ci, "diff": filtered, "files": changed_files(filtered), "dropped": dropped}
 
 
+CHECK_ORDER = ["fail", "pending", "cancel", "skipping", "pass"]
+
+
+def ci_summary(text: str) -> str:
+    """'1 fail, 2 pass' from `gh pr checks` output; anything else: its first line."""
+    states = [line.split("\t")[1].strip() for line in text.splitlines() if line.count("\t") >= 1]
+    if not states:
+        return text.splitlines()[0] if text else ""
+    counts = {st: states.count(st) for st in dict.fromkeys(states)}
+    order = sorted(counts, key=lambda st: CHECK_ORDER.index(st) if st in CHECK_ORDER else len(CHECK_ORDER))
+    return ", ".join(f"{counts[st]} {st}" for st in order)
+
+
 def write_bundle(target: Path, data: dict) -> Path:
     target.mkdir(parents=True, exist_ok=True)
     lines = [f"# {data['title']}", ""]
@@ -220,7 +247,7 @@ def main(argv: list[str] | None = None) -> int:
     safe = re.sub(r"[^A-Za-z0-9_.-]", "_", ident).strip(".") or "current"
     out = write_bundle(work_dir(a.root) / f"review-{safe}", data)
     print(json.dumps({"bundle": str(out), "title": data["title"], "tickets": data["tickets"],
-                      "ci": data["ci"].splitlines()[0] if data["ci"] else "", "files": data["files"],
+                      "ci": ci_summary(data["ci"]), "files": data["files"],
                       "dropped": data["dropped"], "diff_bytes": len(data["diff"].encode("utf-8"))},
                      ensure_ascii=False))
     return 0
