@@ -161,9 +161,43 @@ def test_codex_command_is_read_only():
     assert cmd[cmd.index("--sandbox") + 1] == "read-only"
 
 
-def test_copilot_auto_omits_model():
+def test_copilot_auto_omits_model_and_has_no_tools():
     cmd = p.build_command(p.parse_target("copilot:auto"), "PROMPT")
     assert cmd[0] == "copilot" and "--model" not in cmd
+    assert cmd[cmd.index("--available-tools") + 1] == ""
+    assert "--silent" in cmd and "--no-ask-user" in cmd
+
+
+def test_config_cli_path_override(tmp_path):
+    f = tmp_path / "c.toml"
+    f.write_text('[tiers]\nstrong = ["copilot:auto"]\n[cli]\ncopilot = "~/bin/copilot"\n', encoding="utf-8")
+    cfg = p.load_config(f)
+    assert p.find_cli("copilot", cfg.cli) == str(Path("~/bin/copilot").expanduser())
+
+
+def test_config_cli_must_be_strings(tmp_path):
+    f = tmp_path / "c.toml"
+    f.write_text('[tiers]\nstrong = ["claude:opus"]\n[cli]\nclaude = 1\n', encoding="utf-8")
+    with pytest.raises(p.ConfigError):
+        p.load_config(f)
+
+
+def test_find_cli_detects_copilot_from_desktop_app(tmp_path, monkeypatch):
+    monkeypatch.setattr(p.shutil, "which", lambda name: None)
+    base = tmp_path / "Library" / "Caches" / "copilot-sdk" / "cli"
+    for version in ["1.0.9-1", "1.0.115-7"]:
+        (base / version).mkdir(parents=True)
+        (base / version / "copilot").write_text("#!/bin/sh\n")
+    assert p.find_cli("copilot", {}, home=tmp_path) == str(base / "1.0.115-7" / "copilot")
+    assert p.find_cli("codex", {}, home=tmp_path) is None
+
+
+def test_call_uses_resolved_cli_path(project, monkeypatch):
+    cfg = p.load_config(project / ".devconclave.toml")
+    cfg.cli["gemini"] = "/opt/custom/agy"
+    run = FakeRunner([(0, "ok")])
+    p.call("independent", "R", [], cfg, project, runner=run)
+    assert run.calls[0]["cmd"][0] == "/opt/custom/agy"
 
 
 # ---------- call with fallback ----------
@@ -204,7 +238,7 @@ def test_error_status_is_single_line(project):
     cfg = p.load_config(project / ".devconclave.toml")
 
     def run(cmd, **kw):
-        if cmd[0] == "agy":
+        if cmd[0].endswith("agy"):
             return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="line one\nline two\n")
         return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
 

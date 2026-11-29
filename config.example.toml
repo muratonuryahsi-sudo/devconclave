@@ -19,3 +19,8 @@ independent = ["gemini:gemini-4-argon-high", "gemini:gemini-4-hydrogen-medium"]
 max_rounds = 3
 max_external_calls = 4   # per ticket, then ask the human
 timeout_seconds = 180    # per external call
+
+# Optional: paths to CLIs that are not on PATH. The Copilot CLI of the GitHub
+# Copilot desktop app is found automatically.
+# [cli]
+# codex = "~/.local/bin/codex"
