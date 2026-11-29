@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""devconclave context collector.
+
+Gathers everything a reviewer needs into a small bundle, without any LLM:
+diff (lockfiles removed), PR/branch title and description, linked GitHub issues,
+CI status. Skills hand the bundle to providers.py.
+
+Usage:
+  context.py review [--pr 12] [--base main] [--root .] [--ignore 'dist/**' ...]
+
+Prints a JSON summary with the bundle path. Exit 1 on errors.
+"""
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+from providers import CONFIG_NAME, DEFAULT_BLOCKED, ConfigError, _matches, load_config, work_dir
+
+LOCKFILES = ["package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb", "uv.lock",
+             "poetry.lock", "Pipfile.lock", "Cargo.lock", "go.sum", "composer.lock", "Gemfile.lock"]
+JIRA_KEY = re.compile(r"\b([A-Z][A-Z0-9]+)-\d+\b")
+NOT_TICKETS = {"UTF", "SHA", "ISO", "RFC", "HTTP", "HTTPS", "TLS", "SSL", "CVE", "MD", "AES", "RSA", "DIN",
+               "EN", "IEC", "PEP", "ES", "GPT", "CP", "WIN", "X"}
+GITHUB_REF = re.compile(r"(?<![\w/])#\d+\b")
+MAX_ISSUES = 3
+
+
+class ContextError(Exception):
+    pass
+
+
+def _default_runner(cmd, **kwargs):
+    return subprocess.run(cmd, **kwargs)
+
+
+def _run(runner, cmd, root, check=True) -> str:
+    try:
+        proc = runner(cmd, cwd=root, capture_output=True, text=True, errors="replace", timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise ContextError(f"{' '.join(cmd[:3])} failed: {e}") from e
+    if check and proc.returncode != 0:
+        raise ContextError(f"{' '.join(cmd[:3])} failed: {(proc.stderr or '').strip()[:300]}")
+    return proc.stdout or ""
+
+
+# ---------- pure helpers ----------
+
+def ticket_keys(text: str) -> list[str]:
+    jira = [m.group(0) for m in JIRA_KEY.finditer(text) if m.group(1) not in NOT_TICKETS]
+    found = jira + GITHUB_REF.findall(text)
+    return list(dict.fromkeys(found))  # unique, keep order
+
+
+_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
+
+
+def _unquote(path: str) -> str:
+    """Undo git's C-style path quoting at byte level: "b/\\342\\202\\254.py" -> b/€.py"""
+    if not (len(path) >= 2 and path[0] == path[-1] == '"'):
+        return path
+    body, out, i = path[1:-1], bytearray(), 0
+    while i < len(body):
+        ch = body[i]
+        if ch == "\\" and i + 1 < len(body):
+            nxt = body[i + 1]
+            if body[i + 1:i + 4].isdigit() and len(body[i + 1:i + 4]) == 3:
+                out.append(int(body[i + 1:i + 4], 8) & 0xFF)
+                i += 4
+                continue
+            if nxt in _ESCAPES:
+                out.append(_ESCAPES[nxt])
+                i += 2
+                continue
+        out += ch.encode("utf-8")
+        i += 1
+    return out.decode("utf-8", "replace")
+
+
+def _section_name(part: str) -> str:
+    lines = part.splitlines()
+    for prefix, side in (("+++ ", "b/"), ("--- ", "a/")):
+        for line in lines[1:8]:
+            if line.startswith(prefix) and line[4:] != "/dev/null":
+                name = _unquote(line[4:])
+                return name[2:] if name.startswith(side) else name
+    for line in lines[1:8]:  # pure rename/copy: no +++ line
+        for marker in ("rename to ", "copy to "):
+            if line.startswith(marker):
+                return _unquote(line[len(marker):])
+    header = lines[0][len("diff --git "):]
+    m = re.fullmatch(r'"?a/(.+?)"? "?b/\1"?', header)  # binary/mode-only change: same path twice
+    return _unquote(f'"{m.group(1)}"') if m and "\\" in m.group(1) else (m.group(1) if m else header)
+
+
+def _sections(diff: str) -> list[tuple[str, str]]:
+    """Split a diff into (path, text) per file. Never drops a section."""
+    out = []
+    for part in re.split(r"(?m)^(?=diff --git )", diff):
+        if part.startswith("diff --git "):
+            out.append((_section_name(part), part))
+    return out
+
+
+def changed_files(diff: str) -> list[str]:
+    return [name for name, _ in _sections(diff)]
+
+
+def blocked_patterns(root: Path) -> list[str]:
+    """Secrets and the project's blocked paths never go into a bundle, not even as a diff."""
+    cfg = Path(root) / CONFIG_NAME
+    if cfg.exists():
+        try:
+            return load_config(cfg).blocked
+        except ConfigError:
+            pass
+    return list(DEFAULT_BLOCKED)
+
+
+def filter_diff(diff: str, extra_ignore: list[str] | None = None) -> tuple[str, list[str]]:
+    """Remove lockfiles, secrets (always) and extra patterns from a diff."""
+    patterns = LOCKFILES + DEFAULT_BLOCKED + list(extra_ignore or [])
+    kept, dropped = [], []
+    for name, part in _sections(diff):
+        base = name.rsplit("/", 1)[-1]
+        if any(_matches(name, p) or fnmatch.fnmatchcase(base, p) for p in patterns):
+            dropped.append(name)
+        else:
+            kept.append(part)
+    return "".join(kept), dropped
+
+
+# ---------- gathering ----------
+
+def _issues(keys: list[str], root: Path, runner) -> dict:
+    issues = {}
+    for key in [k for k in keys if k.startswith("#")][:MAX_ISSUES]:
+        try:
+            raw = _run(runner, ["gh", "issue", "view", key[1:], "--json", "title,body"], root)
+            issues[key] = json.loads(raw)
+        except (ContextError, ValueError):
+            continue  # a PR number or no access: not fatal
+    return issues
+
+
+def _checks(runner, pr: str, root: Path) -> str:
+    try:
+        proc = runner(["gh", "pr", "checks", pr], cwd=root, capture_output=True, text=True,
+                      errors="replace", timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"checks unavailable: {e}"
+    out, err = (proc.stdout or "").strip(), (proc.stderr or "").strip()
+    return out or (f"checks unavailable: {err[:200]}" if err else "no checks reported")
+
+
+def gather(root: Path, *, pr: str | None = None, base: str = "main", ignore: list[str] | None = None,
+           runner=None) -> dict:
+    runner = runner or _default_runner
+    if pr:
+        try:
+            info = json.loads(_run(runner, ["gh", "pr", "view", pr, "--json",
+                                            "title,body,url,headRefName,baseRefName"], root))
+        except ValueError as e:
+            raise ContextError(f"unexpected answer from gh pr view: {e}") from e
+        diff = _run(runner, ["gh", "pr", "diff", pr], root)
+        ci = _checks(runner, pr, root)
+        title, body, url = info.get("title", ""), info.get("body") or "", info.get("url", "")
+        ref_text = " ".join([title, body, info.get("headRefName", "")])
+    else:
+        branch = _run(runner, ["git", "rev-parse", "--abbrev-ref", "HEAD"], root).strip()
+        diff = _run(runner, ["git", "diff", f"{base}...HEAD"], root)
+        log = _run(runner, ["git", "log", f"{base}..HEAD", "--format=%s"], root)
+        title, body, url, ci = branch, "Commits:\n" + log, "", "not checked (local branch)"
+        ref_text = " ".join([branch, log])
+    keys = ticket_keys(ref_text)
+    filtered, dropped = filter_diff(diff, blocked_patterns(root) + list(ignore or []))
+    return {"title": title, "body": body, "url": url, "tickets": keys, "issues": _issues(keys, root, runner),
+            "ci": ci, "diff": filtered, "files": changed_files(filtered), "dropped": dropped}
+
+
+def write_bundle(target: Path, data: dict) -> Path:
+    target.mkdir(parents=True, exist_ok=True)
+    lines = [f"# {data['title']}", ""]
+    if data.get("url"):
+        lines += [f"URL: {data['url']}", ""]
+    lines += ["## Description", data.get("body") or "(none)", "",
+              "## Linked tickets", ", ".join(data.get("tickets") or []) or "(none found)", ""]
+    for key, issue in (data.get("issues") or {}).items():
+        lines += [f"### {key}: {issue.get('title', '')}", issue.get("body") or "", ""]
+    lines += ["## CI", data.get("ci") or "(unknown)", "",
+              "## Changed files", *[f"- {f}" for f in data.get("files") or []], ""]
+    if data.get("dropped"):
+        lines += ["## Not included (lockfiles/ignored)", *[f"- {f}" for f in data["dropped"]], ""]
+    (target / "meta.md").write_text("\n".join(lines), encoding="utf-8")
+    (target / "diff.patch").write_text(data.get("diff", ""), encoding="utf-8")
+    return target
+
+
+# ---------- command line ----------
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Collect review context (devconclave).")
+    ap.add_argument("mode", choices=["review"])
+    ap.add_argument("--pr", help="pull request number or URL (default: current branch vs --base)")
+    ap.add_argument("--base", default="main")
+    ap.add_argument("--root", type=Path, default=Path.cwd())
+    ap.add_argument("--ignore", action="append", default=[], help="extra glob to leave out of the diff")
+    a = ap.parse_args(argv)
+    try:
+        data = gather(a.root, pr=a.pr, base=a.base, ignore=a.ignore, runner=_default_runner)
+    except ContextError as e:
+        print(f"context error: {e}", file=sys.stderr)
+        return 1
+    ident = a.pr.rstrip("/").rsplit("/", 1)[-1] if a.pr else data["title"]
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", ident).strip(".") or "current"
+    out = write_bundle(work_dir(a.root) / f"review-{safe}", data)
+    print(json.dumps({"bundle": str(out), "title": data["title"], "tickets": data["tickets"],
+                      "ci": data["ci"].splitlines()[0] if data["ci"] else "", "files": data["files"],
+                      "dropped": data["dropped"], "diff_bytes": len(data["diff"].encode("utf-8"))},
+                     ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

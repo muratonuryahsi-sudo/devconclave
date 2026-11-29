@@ -13,7 +13,7 @@ blocked = ["data/confidential/**"]
 [tiers]
 strong      = ["claude:opus"]
 cheap       = ["claude:sonnet", "gemini:gemini-3.8-flash-medium"]
-independent = ["gemini:gemini-4-argon-high", "gemini:gemini-4-hydrogen-medium"]
+independent = ["gemini:gemini-4-hydrogen-high", "copilot:auto"]   # fast models: reviews send ~25 KB
 
 [budget]
 max_rounds = 3

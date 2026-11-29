@@ -1,6 +1,9 @@
 {
   "name": "devconclave",
-  "owner": { "name": "muratonuryahsi-sudo" },
+  "description": "devconclave: multi-model agent workflows for Claude Code (review, develop, sprint planning).",
+  "owner": {
+    "name": "muratonuryahsi-sudo"
+  },
   "plugins": [
     {
       "name": "devconclave",

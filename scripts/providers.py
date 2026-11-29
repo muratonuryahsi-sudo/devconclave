@@ -19,6 +19,7 @@ import argparse
 import csv
 import datetime as _dt
 import fnmatch
+import functools
 import json
 import re
 import shutil
@@ -41,7 +42,6 @@ EXECUTABLES = {"claude": "claude", "gemini": "agy", "codex": "codex", "copilot":
 # The GitHub Copilot desktop app ships its CLI here instead of on PATH
 COPILOT_APP_GLOB = "Library/Caches/copilot-sdk/cli/*/copilot"
 CONFIG_NAME = ".devconclave.toml"
-WORK_DIR = "work"
 MAX_PROMPT_BYTES = 400_000  # keeps argv well below OS limits
 DEFAULT_BLOCKED = ["**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/id_rsa*", "**/.git/**"]
 DEFAULT_MAX_CALLS = 4
@@ -165,18 +165,24 @@ def _matches(rel: str, pattern: str) -> bool:
     return pattern.startswith("**/") and fnmatch.fnmatchcase(rel, pattern[3:])
 
 
+def load_config_defaults() -> Config:
+    """Config with built-in defaults only (no tiers)."""
+    return Config(tiers={}, blocked=list(DEFAULT_BLOCKED))
+
+
 def is_blocked(path: Path, root: Path, patterns: list[str]) -> bool:
     """True if the file is outside root or matches a blocked pattern (symlinks resolved)."""
-    root = Path(root).resolve()
-    candidates = {Path(path).absolute(), Path(path).resolve()}
-    for c in candidates:
-        try:
-            rel = c.relative_to(root).as_posix()
-        except ValueError:
-            return True
-        if any(_matches(rel, pat) for pat in patterns):
-            return True
-    return False
+    roots = {Path(root).absolute(), Path(root).resolve()}  # root itself may sit behind a symlink
+    resolved = Path(path).resolve()
+    own = work_dir(root)  # our bundles (may live in .git, even outside root for worktrees)
+    if (resolved == own or own in resolved.parents) and ".." not in Path(path).parts:
+        return False
+    rels = []
+    for c in {Path(path).absolute(), resolved}:
+        rels += [c.relative_to(r).as_posix() for r in roots if c == r or r in c.parents]
+    if not any(resolved == r or r in resolved.parents for r in roots):
+        return True  # the real file is outside the project
+    return any(_matches(rel, pat) for rel in rels for pat in patterns)
 
 
 def build_prompt(task: str, files: list[Path], root: Path, blocked: list[str]) -> str:
@@ -218,13 +224,31 @@ def build_command(target: Target, prompt: str) -> list[str]:
 
 # ---------- budget and log ----------
 
+@functools.lru_cache(maxsize=32)
+def _git_common_dir(root: str) -> str | None:
+    try:
+        proc = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=root,
+                              capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return proc.stdout.strip() if proc.returncode == 0 and proc.stdout.strip() else None
+
+
+def work_dir(root: Path) -> Path:
+    """Scratch space for budgets, logs and bundles. Inside the (shared) git dir when possible: never
+    committed, no .gitignore needed, same for all worktrees. Otherwise .devconclave-work/ in the root."""
+    root = Path(root).resolve()
+    git = _git_common_dir(str(root))
+    return Path(git).resolve() / "devconclave" if git else root / ".devconclave-work"
+
+
 def _take_budget(root: Path, ticket: str | None, limit: int) -> None:
     if not ticket:
         return
     safe = re.sub(r"[^A-Za-z0-9_.-]", "_", ticket)
     if not safe.strip("."):
         raise ConfigError(f"invalid ticket key '{ticket}'")
-    state = Path(root) / WORK_DIR / safe / "budget.json"
+    state = work_dir(root) / safe / "budget.json"
     state.parent.mkdir(parents=True, exist_ok=True)
     with open(state.with_suffix(".lock"), "w") as lock:  # parallel calls (poker) must not lose counts
         if fcntl:
@@ -242,7 +266,7 @@ def _take_budget(root: Path, ticket: str | None, limit: int) -> None:
 
 
 def _log(root: Path, row: list) -> None:
-    log = Path(root) / WORK_DIR / "calls.csv"
+    log = work_dir(root) / "calls.csv"
     log.parent.mkdir(parents=True, exist_ok=True)
     new = not log.exists()
     with log.open("a", newline="", encoding="utf-8") as fh:

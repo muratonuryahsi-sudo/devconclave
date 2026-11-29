@@ -243,7 +243,7 @@ def test_error_status_is_single_line(project):
         return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
 
     p.call("independent", "R", [], cfg, project, runner=run)
-    row = (project / "work" / "calls.csv").read_text(encoding="utf-8").splitlines()[1]
+    row = (project / ".devconclave-work" / "calls.csv").read_text(encoding="utf-8").splitlines()[1]
     assert "line one line two" in row
 
 
@@ -294,7 +294,7 @@ def test_call_writes_log(project):
     cfg = p.load_config(project / ".devconclave.toml")
     run = FakeRunner([(1, ""), (0, "ok")])
     p.call("independent", "R", [], cfg, project, runner=run, purpose="review")
-    lines = (project / "work" / "calls.csv").read_text(encoding="utf-8").splitlines()
+    lines = (project / ".devconclave-work" / "calls.csv").read_text(encoding="utf-8").splitlines()
     assert lines[0].startswith("time,")
     assert len(lines) == 3
     assert "review" in lines[2] and "ok" in lines[2]
@@ -365,7 +365,7 @@ def test_ticket_cannot_escape_work_dir(project, ticket):
 
 def test_corrupt_budget_file_is_reported(project):
     cfg = p.load_config(project / ".devconclave.toml")
-    state = project / "work" / "T-9" / "budget.json"
+    state = project / ".devconclave-work" / "T-9" / "budget.json"
     state.parent.mkdir(parents=True)
     state.write_text("{broken", encoding="utf-8")
     with pytest.raises(p.BudgetExceeded):
@@ -405,3 +405,32 @@ def test_main_missing_task_file_exit_code(project, capsys):
     rc = p.main(["--tier", "independent", "--task", str(project / "nope.md"), "--root", str(project)])
     assert rc == 3
     assert "nope.md" in capsys.readouterr().err
+
+
+def test_bundle_inside_git_work_dir_is_allowed(tmp_path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / ".git" / "devconclave" / "review-1").mkdir(parents=True)
+    bundle = tmp_path / ".git" / "devconclave" / "review-1" / "diff.patch"
+    bundle.write_text("diff", encoding="utf-8")
+    cfg = p.load_config_defaults()
+    assert not p.is_blocked(bundle, tmp_path, cfg.blocked)
+    assert p.is_blocked(tmp_path / ".git" / "config", tmp_path, cfg.blocked)
+
+
+def test_symlink_in_work_dir_to_secret_is_blocked(tmp_path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / ".env").write_text("S=1", encoding="utf-8")
+    wd = tmp_path / ".git" / "devconclave"
+    wd.mkdir()
+    (wd / "meta.md").symlink_to(tmp_path / ".env")
+    assert p.is_blocked(wd / "meta.md", tmp_path, p.load_config_defaults().blocked)
+
+
+def test_root_behind_symlink_is_not_outside(tmp_path):
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "app.py").write_text("x", encoding="utf-8")
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    assert not p.is_blocked(link / "app.py", link, [])
+    assert not p.is_blocked(link / "app.py", real, [])
