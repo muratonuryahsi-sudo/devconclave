@@ -278,3 +278,45 @@ def test_run_decodes_invalid_utf8_safely(tmp_path):
         assert kw.get("errors") == "replace"
         return subprocess.CompletedProcess(cmd, 0, "ok", "")
     assert c._run(run, ["git", "diff"], tmp_path) == "ok"
+
+
+# ---------- findings from the first real /devconclave:review run ----------
+
+RENAMED_SECRET = """diff --git a/.env b/settings.txt
+similarity index 80%
+rename from .env
+rename to settings.txt
+--- a/.env
++++ b/settings.txt
+@@ -1 +1 @@
+-API_KEY=secret
++API_KEY=other
+"""
+
+
+def test_renamed_secret_is_dropped():
+    out, dropped = c.filter_diff(RENAMED_SECRET)
+    assert "API_KEY" not in out
+    assert dropped == ["settings.txt"]
+
+
+def test_broken_config_is_an_error(tmp_path):
+    (tmp_path / ".devconclave.toml").write_text('blocked = ["data/**"]\n[tiers]\nmega = ["x"]\n')
+    with pytest.raises(c.ContextError):
+        c.blocked_patterns(tmp_path)
+
+
+def test_basename_match_only_for_lockfiles():
+    diff = "diff --git a/src/config.py b/src/config.py\n--- a/src/config.py\n+++ b/src/config.py\n@@ -1 +1 @@\n-a\n+b\n"
+    assert c.filter_diff(diff, ["config.py"])[1] == []
+    lock = "diff --git a/web/yarn.lock b/web/yarn.lock\n--- a/web/yarn.lock\n+++ b/web/yarn.lock\n@@ -1 +1 @@\n-a\n+b\n"
+    assert c.filter_diff(lock)[1] == ["web/yarn.lock"]
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("a\tpass\t1m\tu\nb\tfail\t2m\tu\nc\tpass\t1m\tu\n", "1 fail, 2 pass"),
+    ("a\tpass\t1m\tu\n", "1 pass"),
+    ("no checks reported on the 'x' branch", "no checks reported on the 'x' branch"),
+])
+def test_ci_summary(text, expected):
+    assert c.ci_summary(text) == expected
