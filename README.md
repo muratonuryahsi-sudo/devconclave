@@ -118,6 +118,10 @@ Roles are bound to **tiers**, not to model names. You decide which of your model
 
 Only one subscription? Then *independent* falls back to the same model with a **fresh context** that sees nothing but the spec and the diff.
 
+## 📊 Honest numbers
+
+A first benchmark against plain Claude Code (same model, n = 1) is in [docs/benchmark.md](docs/benchmark.md). Short version: devconclave costs **more** than a single prompt (+30 % for a review, ~3× for a ticket). In return the independent review made the implemented code clearly more robust (5/5 vs 1/5 extra edge cases). Use it where mistakes are expensive, not for chores.
+
 ## 🔒 Safety by design
 
 - External CLIs run in an **empty temp folder** and only see the bundle devconclave hands them – never your repository.
@@ -206,7 +210,7 @@ It builds a self-contained prompt, runs the CLI in an empty temp folder, falls b
 - [x] `review` – your own review plus an independent model, findings verified and merged
 - [x] `develop` – rule-based triage, spec + approval, tests first (own agent), implementer agent, max. 3 fix rounds, independent review
 - [x] `sprint-plan` – draft, critique by two other models, blind poker, capacity check and spread deadlines (`sprint.py`)
-- [ ] Real-world test: token use with vs. without devconclave
+- [x] Real-world test: token use with vs. without devconclave – see [benchmark](docs/benchmark.md)
 - [ ] English design doc, Codex variant via `AGENTS.md`
 
 ## 📄 License
