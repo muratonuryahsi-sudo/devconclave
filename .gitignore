@@ -1,6 +1,5 @@
-.devconclave.yaml
-work/
-protokoll.csv
+.devconclave.toml
+.devconclave-work/
 __pycache__/
 .venv/
 .DS_Store

@@ -54,13 +54,32 @@ def ticket_keys(text: str) -> list[str]:
     return list(dict.fromkeys(found))  # unique, keep order
 
 
+def _unquote(path: str) -> str:
+    """Undo git's path quoting: "b/\\303\\244.py" -> b/ä.py"""
+    if len(path) >= 2 and path[0] == path[-1] == '"':
+        raw = path[1:-1].encode("latin-1", "backslashreplace").decode("unicode_escape")
+        return raw.encode("latin-1").decode("utf-8", "replace")
+    return path
+
+
+def _section_name(part: str) -> str:
+    lines = part.splitlines()
+    for prefix, side in (("+++ ", "b/"), ("--- ", "a/")):
+        for line in lines[1:8]:
+            if line.startswith(prefix) and line[4:] != "/dev/null":
+                name = _unquote(line[4:])
+                return name[2:] if name.startswith(side) else name
+    header = lines[0][len("diff --git "):]
+    m = re.fullmatch(r'"?a/(.+?)"? "?b/\1"?', header)  # binary/mode-only change: same path twice
+    return _unquote(f'"{m.group(1)}"') if m and "\\" in m.group(1) else (m.group(1) if m else header)
+
+
 def _sections(diff: str) -> list[tuple[str, str]]:
-    parts = re.split(r"(?m)^(?=diff --git )", diff)
+    """Split a diff into (path, text) per file. Never drops a section."""
     out = []
-    for part in parts:
-        m = re.match(r"diff --git a/(\S+) b/(\S+)", part)
-        if m:
-            out.append((m.group(2), part))
+    for part in re.split(r"(?m)^(?=diff --git )", diff):
+        if part.startswith("diff --git "):
+            out.append((_section_name(part), part))
     return out
 
 

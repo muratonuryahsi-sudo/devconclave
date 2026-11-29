@@ -134,9 +134,57 @@ def test_write_bundle(tmp_path):
     assert (out / "diff.patch").read_text(encoding="utf-8") == DIFF
 
 
+def _git(*args, cwd):
+    subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args], cwd=cwd, check=True,
+                   capture_output=True)
+
+
 def test_work_dir_prefers_git_dir(tmp_path):
-    (tmp_path / ".git").mkdir()
-    assert c.work_dir(tmp_path) == tmp_path / ".git" / "devconclave"
+    _git("init", "-q", cwd=tmp_path)
+    assert c.work_dir(tmp_path) == (tmp_path / ".git" / "devconclave").resolve()
+
+
+def test_work_dir_of_worktree_is_shared_git_dir(tmp_path):
+    main = tmp_path / "main"
+    main.mkdir()
+    _git("init", "-q", cwd=main)
+    (main / "a.txt").write_text("a")
+    _git("add", ".", cwd=main)
+    _git("commit", "-qm", "a", cwd=main)
+    _git("worktree", "add", "-q", str(tmp_path / "wt"), cwd=main)
+    assert c.work_dir(tmp_path / "wt") == (main / ".git" / "devconclave").resolve()
+
+
+SPECIAL = """diff --git a/my file.py b/my file.py
+--- a/my file.py
++++ b/my file.py
+@@ -1 +1 @@
+-a
++b
+diff --git "a/\\303\\244rger.py" "b/\\303\\244rger.py"
+--- "a/\\303\\244rger.py"
++++ "b/\\303\\244rger.py"
+@@ -1 +1 @@
+-a
++b
+diff --git a/old.py b/old.py
+deleted file mode 100644
+--- a/old.py
++++ /dev/null
+@@ -1 +0,0 @@
+-a
+diff --git a/logo.png b/logo.png
+Binary files a/logo.png and b/logo.png differ
+"""
+
+
+def test_changed_files_handles_spaces_quotes_deletions_binaries():
+    assert c.changed_files(SPECIAL) == ["my file.py", "\u00e4rger.py", "old.py", "logo.png"]
+
+
+def test_filter_diff_never_loses_sections():
+    out, dropped = c.filter_diff(SPECIAL)
+    assert dropped == [] and out == SPECIAL
 
 
 def test_work_dir_without_git(tmp_path):

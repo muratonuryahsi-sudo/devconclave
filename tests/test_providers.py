@@ -408,10 +408,10 @@ def test_main_missing_task_file_exit_code(project, capsys):
 
 
 def test_bundle_inside_git_work_dir_is_allowed(tmp_path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     (tmp_path / ".git" / "devconclave" / "review-1").mkdir(parents=True)
     bundle = tmp_path / ".git" / "devconclave" / "review-1" / "diff.patch"
     bundle.write_text("diff", encoding="utf-8")
-    (tmp_path / ".git" / "config").write_text("[core]", encoding="utf-8")
     cfg = p.load_config_defaults()
     assert not p.is_blocked(bundle, tmp_path, cfg.blocked)
     assert p.is_blocked(tmp_path / ".git" / "config", tmp_path, cfg.blocked)
