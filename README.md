@@ -153,6 +153,8 @@ devconclave works with **any agent that reads `SKILL.md`** and with **any model*
 ```
 </details>
 
+**Updating:** `claude plugin marketplace update devconclave` and then `claude plugin update devconclave`. Updates arrive when the plugin version changes; with `install.py` just run it again.
+
 ### 2. Tell it which models you have
 
 Copy [`config.example.toml`](config.example.toml) to `.devconclave.toml` in your project and map the tiers:

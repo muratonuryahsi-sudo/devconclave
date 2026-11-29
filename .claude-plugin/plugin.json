@@ -1,6 +1,6 @@
 {
   "name": "devconclave",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Multi-model agent workflows for Claude Code: PR review, ticket implementation and sprint planning with minimal token use.",
   "author": { "name": "muratonuryahsi-sudo" },
   "license": "MIT"
