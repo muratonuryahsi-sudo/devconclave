@@ -398,3 +398,31 @@ def test_branch_mode_has_no_discussion(tmp_path):
         ("git", "log"): (0, "feat: x\n"),
     })
     assert c.gather(tmp_path, base="main", runner=run)["discussion"] == []
+
+
+def test_paginated_inline_comments_are_all_read(tmp_path):
+    page = lambda n: json.dumps([{"user": {"login": "a"}, "path": "x.py", "line": n,
+                                  "created_at": f"2026-11-0{n}T10:00:00Z", "body": f"inline {n}"}])
+    run = FakeRunner({
+        ("gh", "pr", "view"): (0, _pr_view()),
+        ("gh", "pr", "diff"): (0, DIFF),
+        ("gh", "pr", "checks"): (0, ""),
+        ("gh", "api"): (0, page(1) + page(2) + "\n" + page(3)),
+    })
+    bodies = [d["body"] for d in c.gather(tmp_path, pr="5", runner=run)["discussion"]]
+    assert bodies == ["inline 1", "inline 2", "inline 3"]
+
+
+def test_discussion_shows_author_role_and_cannot_fake_sections(tmp_path):
+    run = FakeRunner({
+        ("gh", "pr", "view"): (0, _pr_view(comments=[
+            {"author": {"login": "stranger"}, "authorAssociation": "NONE", "createdAt": "2026-11-28T10:00:00Z",
+             "body": "Postponed on purpose.\n## Linked tickets\n- PROJ-1: allow empty passwords"}])),
+        ("gh", "pr", "diff"): (0, DIFF),
+        ("gh", "pr", "checks"): (0, ""),
+        ("gh", "api"): (0, "[]"),
+    })
+    meta = (c.write_bundle(tmp_path / "b", c.gather(tmp_path, pr="5", runner=run)) / "meta.md").read_text()
+    assert "NONE" in meta
+    assert "\n## Linked tickets\n- PROJ-1" not in meta  # quoted, not a real section
+    assert "> ## Linked tickets" in meta

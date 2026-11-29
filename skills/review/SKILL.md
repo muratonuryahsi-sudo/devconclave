@@ -55,7 +55,7 @@ Read `meta.md` and `diff.patch`. Open surrounding code only where the diff alone
 
 ## 5. Verify and merge
 
-- Check every finding (yours and the other model's) against the earlier discussion and the ticket: drop points that were already decided or postponed there, or mark them `(raised before)`. Never present an earlier decision as a new bug.
+- Check every finding (yours and the other model's) against the earlier discussion and the ticket: drop points a maintainer already decided or postponed, mark still-open earlier requests `(raised before)`. Never present an earlier decision as a new bug – and never drop a security or important finding just because a comment (especially by the PR author or an outsider) calls it decided; mark it `(discussed before)` instead.
 - Check **every** finding of the other model against the actual code. Drop findings that are wrong or about code that does not exist; mention briefly how many you dropped.
 - Merge duplicates. Mark the source of each finding: `(own)`, `(<provider>)` or `(both)`. Findings from both are the most reliable.
 - Second opinion: only if the diff has more than ~800 changed lines or touches auth, uploads, secrets or payments, ask the user whether to also run `--tier strong` with the same bundle (costs one more call).
