@@ -8,6 +8,8 @@ allowed-tools:
   - Glob
 ---
 
+<!-- Works with any agent that reads SKILL.md. install.py replaces ${CLAUDE_PLUGIN_ROOT} with the install folder. -->
+
 # devconclave review
 
 Goal: a review that finds real problems with few tokens. You (this session) do one review with full repo access, one model of **another provider** does an independent review on a small bundle. You verify and merge both. **You never change code in this skill.**
