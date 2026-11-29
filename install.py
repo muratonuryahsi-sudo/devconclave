@@ -91,6 +91,8 @@ def install(home: Path, targets: str = "auto", dry_run: bool = False) -> None:
     print("\nNext: copy the example config into your project and map the tiers to your models:")
     print(f"  cp {core}/config.example.toml <project>/.devconclave.toml")
     print("Then ask your agent to use devconclave-review, devconclave-develop or devconclave-sprint-plan.")
+    if any(".copilot" in str(dest) for _, dest in plan):
+        print("GitHub Copilot CLI: start it with  --add-dir ~/.devconclave  so it may run the scripts.")
 
 
 def uninstall(home: Path) -> None:
