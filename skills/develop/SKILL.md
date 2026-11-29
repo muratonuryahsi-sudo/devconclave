@@ -52,7 +52,16 @@ Write a test (where it makes sense) and the change yourself, run `checks.py test
    - `checks.py round <ticket>` – exit 4 means the round limit is reached: **stop**, show the user the rounds, the failing tests and your suspected cause, and let them decide.
    - Write `<work>/bugreport.md` from the template (shortest relevant output only).
    - Continue the **same** implementer agent (SendMessage) with "Round n: read bugreport.md" – it keeps its context, which is cheaper than a new agent.
-5. **Review:** run the devconclave `review` flow on your branch against the base (`context.py review --base <base>`, then steps 3–5 of the review skill). Important findings → fix them via the implementer as one more round. Nits → list them for the user.
+5. **Review** – run the scripts directly (do not invoke another skill):
+   ```bash
+   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/context.py" review --base <base>
+   ```
+   Write `<bundle>/task.md` = `templates/review-task.md` + `Answer in <language>.`, then
+   ```bash
+   python3 "${CLAUDE_PLUGIN_ROOT}/scripts/providers.py" --tier independent --task <bundle>/task.md \
+     --file <bundle>/meta.md --file <bundle>/diff.patch --purpose review --ticket <ticket> --json
+   ```
+   Meanwhile review the diff yourself. Check every external finding against the code, drop wrong ones. Important findings → fix them via the implementer as one more round (`checks.py round`). Nits → list them for the user. Exit 2 (all providers failed) → say so in the report, do not skip silently.
 6. **Commit and pull request** in the project's style. Never merge – that is the second human approval.
 
 ## 6. Report
