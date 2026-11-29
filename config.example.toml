@@ -1,0 +1,21 @@
+# Copy to .devconclave.toml in your project root and adjust to your subscriptions.
+# Target format: <provider>:<model>   providers: claude | gemini | codex | copilot
+# Models are passed to the CLI as-is (see `agy models`, `codex` /model, `claude --help`).
+
+language = "en"          # language for everything you read
+platform = "github"      # jira | github | markdown
+tickets = "copy"         # copy (text to paste) | create
+tests = "pytest"
+
+# Never sent to any model. Secrets (.env, keys, .git) are always blocked.
+blocked = ["data/confidential/**"]
+
+[tiers]
+strong      = ["claude:opus"]
+cheap       = ["claude:sonnet", "gemini:gemini-3.8-flash-medium"]
+independent = ["gemini:gemini-4-argon-high", "gemini:gemini-4-hydrogen-medium"]
+
+[budget]
+max_rounds = 3
+max_external_calls = 4   # per ticket, then ask the human
+timeout_seconds = 180    # per external call
