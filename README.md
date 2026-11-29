@@ -165,7 +165,7 @@ It builds a self-contained prompt, runs the CLI in an empty temp folder, falls b
 | Claude | `claude -p` (no tools) | ✅ |
 | Gemini | `agy -p --sandbox` | ✅ |
 | OpenAI | `codex exec --sandbox read-only` | ⏳ not yet |
-| Copilot | `copilot -p` | ⏳ not yet |
+| Copilot | `copilot -p` (no tools, found in the desktop app too) | ✅ |
 
 ## 🗺️ Roadmap
 
