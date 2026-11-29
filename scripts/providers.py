@@ -37,6 +37,9 @@ except ImportError:  # Windows
 
 TIERS = ("strong", "cheap", "independent")
 PROVIDERS = ("claude", "gemini", "codex", "copilot")
+EXECUTABLES = {"claude": "claude", "gemini": "agy", "codex": "codex", "copilot": "copilot"}
+# The GitHub Copilot desktop app ships its CLI here instead of on PATH
+COPILOT_APP_GLOB = "Library/Caches/copilot-sdk/cli/*/copilot"
 CONFIG_NAME = ".devconclave.toml"
 WORK_DIR = "work"
 MAX_PROMPT_BYTES = 400_000  # keeps argv well below OS limits
@@ -94,6 +97,7 @@ class Config:
     blocked: list[str] = field(default_factory=list)
     max_external_calls: int = DEFAULT_MAX_CALLS
     timeout_seconds: int = DEFAULT_TIMEOUT
+    cli: dict[str, str] = field(default_factory=dict)  # provider -> path override
 
 
 def parse_target(spec: str) -> Target:
@@ -126,8 +130,29 @@ def load_config(path: Path) -> Config:
         raise ConfigError(f"[budget] values must be integers: {e}") from e
     if max_calls < 0 or timeout <= 0:
         raise ConfigError("[budget] needs max_external_calls >= 0 and timeout_seconds > 0")
+    cli = data.get("cli") or {}
+    if not isinstance(cli, dict) or not all(k in PROVIDERS and isinstance(v, str) for k, v in cli.items()):
+        raise ConfigError(f"[cli] must map providers ({', '.join(PROVIDERS)}) to executable paths")
     return Config(tiers=tiers, blocked=DEFAULT_BLOCKED + blocked,
-                  max_external_calls=max_calls, timeout_seconds=timeout)
+                  max_external_calls=max_calls, timeout_seconds=timeout, cli=dict(cli))
+
+
+def _version_key(path: Path) -> tuple[int, ...]:
+    return tuple(int(n) for n in re.findall(r"\d+", path.parent.name))
+
+
+def find_cli(provider: str, overrides: dict[str, str], home: Path | None = None) -> str | None:
+    """Path of the provider's CLI: config override, then PATH, then known install locations."""
+    if provider in overrides:
+        return str(Path(overrides[provider]).expanduser())
+    found = shutil.which(EXECUTABLES[provider])
+    if found:
+        return found
+    if provider == "copilot":
+        candidates = sorted((home or Path.home()).glob(COPILOT_APP_GLOB), key=_version_key)
+        if candidates:
+            return str(candidates[-1])
+    return None
 
 
 # ---------- bundle ----------
@@ -185,7 +210,8 @@ def build_command(target: Target, prompt: str) -> list[str]:
     if target.provider == "codex":
         return ["codex", "exec", "--sandbox", "read-only", "--skip-git-repo-check", "-m", m, prompt]
     if target.provider == "copilot":
-        cmd = ["copilot", "-p", prompt]
+        cmd = ["copilot", "-p", prompt, "--available-tools", "", "--no-ask-user", "--no-custom-instructions",
+               "--disable-builtin-mcps", "--no-auto-update", "--silent"]
         return cmd if m == "auto" else cmd + ["--model", m]
     raise ConfigError(f"unknown provider {target.provider}")
 
@@ -251,12 +277,14 @@ def call(tier: str, task: str, files: list[Path], config: Config, root: Path, *,
         cmd = build_command(target, prompt)
         start = time.monotonic()
         status = "ok"
-        if shutil.which(cmd[0]) is None:  # not installed: skip without using budget
+        exe = find_cli(target.provider, config.cli)
+        if exe is None:  # not installed: skip without using budget
             status = "cli not installed"
             _log(root, [_dt.datetime.now().isoformat(timespec="seconds"), tier, str(target), purpose,
                         ticket or "", 0, status, size])
             errors.append(f"{target}: {status}")
             continue
+        cmd[0] = exe
         _take_budget(root, ticket, config.max_external_calls)
         try:
             with tempfile.TemporaryDirectory(prefix="devconclave-") as empty:
