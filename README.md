@@ -128,7 +128,7 @@ Only one subscription? Then *independent* falls back to the same model with a **
 ## 🚀 Setup
 
 > [!IMPORTANT]
-> `review` and `develop` work. `sprint-plan` is next.
+> All three skills work: `review`, `develop`, `sprint-plan`.
 
 ```text
 /plugin install devconclave --marketplace muratonuryahsi-sudo/devconclave
@@ -165,6 +165,14 @@ timeout_seconds = 180
 
 `context.py` builds a small bundle (diff without lockfiles and secrets, PR text, linked issues, CI status), a model of another provider reviews it, Claude reviews with full repo access, then every outside finding is checked against the code before you see it. Comments only – nothing is posted or changed unless you ask.
 
+### Plan a sprint
+
+```text
+/devconclave:sprint-plan
+```
+
+Give it the end goal, the next sprint goal, dates and team hours. It drafts stories with acceptance criteria, lets two models of other providers critique the draft, runs a blind planning poker (one call per model for all stories), and `sprint.py` checks capacity against your velocity and spreads deadlines – outside deliveries early, nothing on the last day. It stops for your decision; tickets are only created if you want that.
+
 ### Implement a ticket
 
 ```text
@@ -197,7 +205,7 @@ It builds a self-contained prompt, runs the CLI in an empty temp folder, falls b
 - [x] Provider layer with isolation, fallback and per-ticket budget
 - [x] `review` – your own review plus an independent model, findings verified and merged
 - [x] `develop` – rule-based triage, spec + approval, tests first (own agent), implementer agent, max. 3 fix rounds, independent review
-- [ ] `sprint-plan` with context, poker and capacity scripts
+- [x] `sprint-plan` – draft, critique by two other models, blind poker, capacity check and spread deadlines (`sprint.py`)
 - [ ] Real-world test: token use with vs. without devconclave
 - [ ] English design doc, Codex variant via `AGENTS.md`
 

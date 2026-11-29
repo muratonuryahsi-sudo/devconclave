@@ -204,3 +204,10 @@ def test_providers_list_targets(tmp_path, capsys):
         '[tiers]\ncheap = ["claude:haiku", "gemini:g1"]\nindependent = ["gemini:g1", "copilot:auto"]\n')
     assert p.main(["--list", "cheap,independent", "--root", str(tmp_path)]) == 0
     assert capsys.readouterr().out.split() == ["claude:haiku", "gemini:g1", "copilot:auto"]
+
+
+def test_overload_warning_names_the_person():
+    stories = [{"key": "N-1", "title": "x", "points": 8, "assignee": "Ana"}]
+    r = s.plan(_draft(stories=stories), velocity=8)
+    w = " ".join(r["warnings"])
+    assert "Ana" in w and "share" in w

@@ -45,7 +45,7 @@ Revise the draft. For every point you reject, write one line why (`<work>/critiq
 
 - Write `<work>/poker-input.md`: reference story (= 1 point) and 3–6 finished stories with their real points from `backlog.json`, then the stories to estimate – **key, title and acceptance criteria only**.
 - Voters: `providers.py --list cheap,independent` (at most 3). One call per voter, all stories at once:
-  `providers.py --target <voter> --task templates/poker-task.md --file <work>/poker-input.md --json > <work>/poker-<n>.json`
+  `providers.py --target <voter> --task templates/poker-task.md --file <work>/poker-input.md --purpose poker --ticket sprint-<name> --json > <work>/poker-<n>.json`
 - `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sprint.py" poker <work>/poker-*.json`
   - `consensus` → that value.
   - no consensus → one short reasoning round only for those stories (ask the lowest and highest voter for one sentence each), then decide or leave it to the human.
@@ -72,6 +72,8 @@ Show compactly: sprint goal, stories (key, title, points, assignee, due), total 
 - `tickets = "create"` and the user confirms once more: create them (`gh issue create …` or the Jira tool) with points, assignee and due date, then list the created keys.
 
 ## Rules
+
+- Every external call carries `--ticket sprint-<name>` so the budget counts it (2 critics + 3 voters = 5 calls: set `max_external_calls` to at least 6 for sprint planning).
 
 - Never create or change tickets before step 7 approval.
 - Models estimate complexity, not hours. Story points stay in the points field, not in the text.

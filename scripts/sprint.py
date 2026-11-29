@@ -176,7 +176,13 @@ def plan(draft: dict, velocity: float | None) -> dict:
             target += timedelta(days=1)
         cap = external_cap if st.get("external") else last_ok
         if target > cap:
-            reason = "outside delivery, keep a buffer" if st.get("external") else "too much for one sprint"
+            if st.get("external"):
+                reason = "outside delivery, keep a buffer"
+            elif who in hours:
+                reason = (f"{who} has {used[who]:g} points up to here, share of the velocity is {share:.1f} – "
+                          f"move or split work")
+            else:
+                reason = "too much for one sprint"
             warnings.append(f"{key}: due {target.isoformat()} is after {cap.isoformat()} ({reason})")
             target = cap
         due[key] = target
