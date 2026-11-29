@@ -5,7 +5,7 @@
 **A small conclave of AI models that reviews, builds and plans your software – and only calls as many members as the task really needs.**
 
 [![Claude Code Plugin](https://img.shields.io/badge/Claude_Code-plugin-D97757?style=for-the-badge&logo=anthropic&logoColor=white)](https://docs.claude.com/en/docs/claude-code)
-[![Status](https://img.shields.io/badge/status-early_design-F2C94C?style=for-the-badge)](docs/design.md)
+[![Status](https://img.shields.io/badge/status-beta-F2C94C?style=for-the-badge)](docs/design.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2F80ED?style=for-the-badge)](LICENSE)
 
 [Why](#-why) · [Skills](#-three-skills) · [How it works](#%EF%B8%8F-how-it-works) · [Model tiers](#%EF%B8%8F-model-tiers) · [Setup](#-setup) · [Roadmap](#%EF%B8%8F-roadmap)
@@ -15,7 +15,7 @@
 ---
 
 > [!NOTE]
-> devconclave is in its **design phase**. The concept is written down in [`docs/design.md`](docs/design.md) (German for now). Code follows step by step – see the [roadmap](#%EF%B8%8F-roadmap).
+> **Beta.** All three skills work and were tested with Claude Code, GitHub Copilot CLI and Antigravity. Expect rough edges – the design is in [`docs/design.md`](docs/design.md), measured costs in [`docs/benchmark.md`](docs/benchmark.md).
 
 ## 💡 Why
 
@@ -243,7 +243,7 @@ It builds a self-contained prompt, runs the CLI in an empty temp folder, falls b
 - [x] `sprint-plan` – draft, critique by two other models, blind poker, capacity check and spread deadlines (`sprint.py`)
 - [x] Real-world test: token use with vs. without devconclave – see [benchmark](docs/benchmark.md)
 - [x] Any agent (`SKILL.md` + `install.py`) and any model (OpenAI-compatible APIs, any CLI)
-- [ ] English design doc
+- [x] English design doc ([docs/design.md](docs/design.md))
 
 ## 📄 License
 
