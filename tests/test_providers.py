@@ -243,7 +243,7 @@ def test_error_status_is_single_line(project):
         return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
 
     p.call("independent", "R", [], cfg, project, runner=run)
-    row = (project / "work" / "calls.csv").read_text(encoding="utf-8").splitlines()[1]
+    row = (project / ".devconclave-work" / "calls.csv").read_text(encoding="utf-8").splitlines()[1]
     assert "line one line two" in row
 
 
@@ -294,7 +294,7 @@ def test_call_writes_log(project):
     cfg = p.load_config(project / ".devconclave.toml")
     run = FakeRunner([(1, ""), (0, "ok")])
     p.call("independent", "R", [], cfg, project, runner=run, purpose="review")
-    lines = (project / "work" / "calls.csv").read_text(encoding="utf-8").splitlines()
+    lines = (project / ".devconclave-work" / "calls.csv").read_text(encoding="utf-8").splitlines()
     assert lines[0].startswith("time,")
     assert len(lines) == 3
     assert "review" in lines[2] and "ok" in lines[2]
@@ -365,7 +365,7 @@ def test_ticket_cannot_escape_work_dir(project, ticket):
 
 def test_corrupt_budget_file_is_reported(project):
     cfg = p.load_config(project / ".devconclave.toml")
-    state = project / "work" / "T-9" / "budget.json"
+    state = project / ".devconclave-work" / "T-9" / "budget.json"
     state.parent.mkdir(parents=True)
     state.write_text("{broken", encoding="utf-8")
     with pytest.raises(p.BudgetExceeded):
