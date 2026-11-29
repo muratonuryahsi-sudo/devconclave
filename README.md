@@ -121,44 +121,56 @@ Only one subscription? Then *independent* falls back to the same model with a **
 ## 🔒 Safety by design
 
 - External CLIs run in an **empty temp folder** and only see the bundle devconclave hands them – never your repository.
-- Paths listed under `blocked` never leave your machine.
+- Paths listed under `blocked` (plus `.env`, keys and `.git`) never leave your machine. File contents are marked as untrusted data for the model.
 - Budgets are counted in **calls and rounds**, because subscription CLIs don't always report tokens.
 - Nothing is merged or deployed automatically. Ever.
 
 ## 🚀 Setup
 
 > [!IMPORTANT]
-> Not installable yet. This is how it will work.
+> The skills are not ready yet. The provider layer below already works.
 
 ```text
 /plugin marketplace add muratonuryahsi-sudo/devconclave
 /plugin install devconclave
 ```
 
-Then add a `.devconclave.yaml` to your project:
+Then copy [`config.example.toml`](config.example.toml) to `.devconclave.toml` in your project and map the tiers to the models you have:
 
-```yaml
-language: en                  # language for everything you read
-platform: github              # jira | github | markdown
-tickets: copy                 # copy (text to paste) | create
-tiers:
-  strong:      [claude:opus]
-  cheap:       [claude:sonnet, gemini:flash]
-  independent: [gemini:argon, codex:sol]
-tests: "pytest"
-blocked:
-  - "**/.env"
-  - "data/confidential/**"
-budget:
-  max_rounds: 3
-  max_external_calls: 4
-  timeout_seconds: 180
+```toml
+blocked = ["data/confidential/**"]   # secrets like .env and keys are always blocked
+
+[tiers]
+strong      = ["claude:opus"]
+cheap       = ["claude:sonnet", "gemini:gemini-3.8-flash-medium"]
+independent = ["gemini:gemini-4-argon-high", "codex:gpt-6.2-sol"]
+
+[budget]
+max_external_calls = 4   # per ticket, then you decide
+timeout_seconds = 180
 ```
+
+### Provider layer (works today)
+
+`scripts/providers.py` is the single gateway to other models. Skills call it like this:
+
+```bash
+python3 scripts/providers.py --tier independent --task task.md --file src/app.py --ticket PROJ-42
+```
+
+It builds a self-contained prompt, runs the CLI in an empty temp folder, falls back to the next model on errors or timeouts, counts calls per ticket and logs everything to `work/calls.csv`. No dependencies beyond Python 3.11+.
+
+| Provider | CLI | Tested |
+|---|---|---|
+| Claude | `claude -p` (no tools) | ✅ |
+| Gemini | `agy -p --sandbox` | ✅ |
+| OpenAI | `codex exec --sandbox read-only` | ⏳ not yet |
+| Copilot | `copilot -p` | ⏳ not yet |
 
 ## 🗺️ Roadmap
 
 - [x] Design and model research
-- [ ] Provider layer with isolation and fallback
+- [x] Provider layer with isolation, fallback and per-ticket budget
 - [ ] `review`
 - [ ] `develop` (small → normal → large)
 - [ ] `sprint-plan` with context, poker and capacity scripts

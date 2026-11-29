@@ -96,7 +96,9 @@ Hinweise zu den CLIs: Claude (`claude -p --output-format json`) und agy (`--outp
 - Protokolliert Anbieter, Modell, Zweck, Dauer, Tokens (soweit die CLI sie meldet) in `protokoll.csv` → Kostenvergleich.
 - Nie Zugangsdaten in Aufträge.
 
-## 5. Projekt-Config `.devconclave.yaml`
+## 5. Projekt-Config `.devconclave.toml`
+
+TOML statt YAML: Python liest TOML ab 3.11 ohne Zusatzpaket (`tomllib`), das Plugin braucht so keine Abhängigkeiten. Das Beispiel unten ist noch in alter Schreibweise, maßgeblich ist `config.example.toml`.
 
 ```yaml
 sprache: de                 # Ausgaben für Menschen; Prompts intern Englisch
@@ -192,7 +194,7 @@ devconclave/
   README.md
 ```
 
-Installation pro Projekt: Plugin aus dem eigenen GitHub-Repo (Marketplace) installieren, `.devconclave.yaml` anlegen.
+Installation pro Projekt: Plugin aus dem eigenen GitHub-Repo (Marketplace) installieren, `.devconclave.toml` anlegen.
 Arbeitsdateien (`arbeit/`) liegen im Zielprojekt und stehen in `.gitignore`.
 
 ## 9a. Öffentliches Repo
@@ -201,7 +203,7 @@ Das Repo wird öffentlich. Deshalb:
 - README, Skills und Code-Kommentare auf **Englisch**, Ausgaben an Nutzer in der Sprache aus der Config.
 - Lizenz MIT.
 - **Keine Projektdaten:** keine Daten aus anderen Projekten, keine Namen, keine lokalen Pfade.
-- **Keine Kontodaten:** Cloud-Projekt-IDs, Proxy- und Kontodaten werden nicht übernommen. Alles Persönliche steht in `.devconclave.yaml` bzw. Umgebungsvariablen beim Nutzer, die Beispiel-Config enthält nur Platzhalter.
+- **Keine Kontodaten:** Cloud-Projekt-IDs, Proxy- und Kontodaten werden nicht übernommen. Alles Persönliche steht in `.devconclave.toml` bzw. Umgebungsvariablen beim Nutzer, die Beispiel-Config enthält nur Platzhalter.
 - Vor dem ersten Push: Suche nach Geheimnissen (z. B. `gitleaks`) und Durchsicht durch den Maintainer.
 
 ## 10. Offen / vor dem Bauen
