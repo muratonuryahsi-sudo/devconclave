@@ -303,7 +303,8 @@ def main(argv: list[str] | None = None) -> int:
     out = write_bundle(work_dir(a.root) / f"review-{safe}", data)
     print(json.dumps({"bundle": str(out), "title": data["title"], "tickets": data["tickets"],
                       "ci": ci_summary(data["ci"]), "files": data["files"],
-                      "dropped": data["dropped"], "diff_bytes": len(data["diff"].encode("utf-8"))},
+                      "dropped": data["dropped"], "diff_bytes": len(data["diff"].encode("utf-8")),
+                      "discussion_items": len(data.get("discussion") or [])},
                      ensure_ascii=False))
     return 0
 

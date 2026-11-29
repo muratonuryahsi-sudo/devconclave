@@ -66,7 +66,7 @@ Write a test (where it makes sense) and the change yourself, run `checks.py test
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/providers.py" --tier independent --task <bundle>/task.md \
      --file <bundle>/meta.md --file <bundle>/diff.patch --purpose review --ticket <ticket> --json
    ```
-   Meanwhile review the diff yourself. Check every external finding against the code, drop wrong ones. Exit 2 (all providers failed) → say so in the report, do not skip silently.
+   Meanwhile review the diff yourself. Check every external finding against the code and against `spec.md` (what the human approved), drop wrong ones and points the spec decided differently. Exit 2 (all providers failed) → say so in the report, do not skip silently.
    - Important findings → one more round: `checks.py round <ticket>` first (exit 4 → stop and hand over as in step 4), then the implementer fixes them, then `checks.py tests` again. Never commit with failing tests.
    - Nits → list them for the user.
 6. **Commit and pull request** in the project's style. Never merge – that is the second human approval.

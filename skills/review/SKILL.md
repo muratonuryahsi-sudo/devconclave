@@ -31,7 +31,8 @@ python3 "${CLAUDE_PLUGIN_ROOT}/scripts/context.py" review --pr <N>      # or wit
 It prints JSON: `bundle` (folder with `meta.md` + `diff.patch`), `tickets`, `ci`, `files`, `diff_bytes`.
 
 - `diff_bytes` > 300000: too large for one pass. Tell the user and suggest `--ignore '<glob>'` for generated files or a review per folder.
-- `tickets` contains Jira-style keys (e.g. `PROJ-12`) and a Jira/Atlassian tool is available: read those tickets (read only) and append their acceptance criteria to `meta.md` under `## Linked tickets`.
+- **Ticket first.** `tickets` contains Jira-style keys (e.g. `PROJ-12`): read those tickets with the Jira/Atlassian tool (read only) **before reviewing**, and append description, acceptance criteria and ticket comments to `meta.md` under `## Linked tickets`. No Jira access → say so in the report header ("reviewed without ticket criteria") instead of guessing the criteria.
+- `discussion_items` > 0: `meta.md` contains the earlier reviews and comments on the PR. Read them before your own review – what was already requested, fixed, decided or postponed is not a new finding.
 - CI: take the status from the summary. Reviewing a local branch and the config has `tests = "..."`: run that command once and note the result in `meta.md` under `## CI`.
 
 ## 3. Independent review (other provider)
@@ -54,13 +55,14 @@ Read `meta.md` and `diff.patch`. Open surrounding code only where the diff alone
 
 ## 5. Verify and merge
 
+- Check every finding (yours and the other model's) against the earlier discussion and the ticket: drop points that were already decided or postponed there, or mark them `(raised before)`. Never present an earlier decision as a new bug.
 - Check **every** finding of the other model against the actual code. Drop findings that are wrong or about code that does not exist; mention briefly how many you dropped.
 - Merge duplicates. Mark the source of each finding: `(own)`, `(<provider>)` or `(both)`. Findings from both are the most reliable.
 - Second opinion: only if the diff has more than ~800 changed lines or touches auth, uploads, secrets or payments, ask the user whether to also run `--tier strong` with the same bundle (costs one more call).
 
 ## 6. Report
 
-Show the user: target, CI status, number of findings per severity, then the findings (most severe first), each with source. End with a one-line verdict: ready to merge / fix first / needs discussion.
+Show the user: target, CI status, whether ticket criteria and earlier discussion were available, number of findings per severity, then the findings (most severe first), each with source. End with a one-line verdict: ready to merge / fix first / needs discussion.
 
 - Do **not** post anything to GitHub unless the user asks. If asked: `gh pr review <N> --comment --body-file <file>`. Never approve or request changes on the user's behalf.
 - Never edit files in the repository. Fixing is a separate step the user starts.
