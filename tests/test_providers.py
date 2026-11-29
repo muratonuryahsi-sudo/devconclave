@@ -194,6 +194,19 @@ def test_call_treats_empty_output_as_failure(project):
     assert p.call("independent", "R", [], cfg, project, runner=run).text == "real"
 
 
+def test_error_status_is_single_line(project):
+    cfg = p.load_config(project / ".devconclave.toml")
+
+    def run(cmd, **kw):
+        if cmd[0] == "agy":
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="line one\nline two\n")
+        return subprocess.CompletedProcess(cmd, 0, stdout="ok", stderr="")
+
+    p.call("independent", "R", [], cfg, project, runner=run)
+    row = (project / "work" / "calls.csv").read_text(encoding="utf-8").splitlines()[1]
+    assert "line one line two" in row
+
+
 def test_call_raises_when_all_fail(project):
     cfg = p.load_config(project / ".devconclave.toml")
     run = FakeRunner([(1, ""), FileNotFoundError("codex")])

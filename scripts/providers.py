@@ -218,7 +218,7 @@ def call(tier: str, task: str, files: list[Path], config: Config, root: Path, *,
                 proc = runner(build_command(target, prompt), cwd=empty, capture_output=True,
                               text=True, timeout=config.timeout_seconds, stdin=subprocess.DEVNULL)
             if proc.returncode != 0:
-                status = f"exit {proc.returncode}: {(proc.stderr or '').strip()[:200]}"
+                status = f"exit {proc.returncode}: {' '.join((proc.stderr or '').split())[:200]}"
             elif not (proc.stdout or "").strip():
                 status = "empty output"
         except subprocess.TimeoutExpired:
