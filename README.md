@@ -123,6 +123,7 @@ Only one subscription? Then *independent* falls back to the same model with a **
 - External CLIs run in an **empty temp folder** and only see the bundle devconclave hands them – never your repository.
 - Paths listed under `blocked` (plus `.env`, keys and `.git`) never leave your machine. File contents are marked as untrusted data for the model.
 - Budgets are counted in **calls and rounds**, because subscription CLIs don't always report tokens.
+- Working files (bundles, specs, budgets, logs) live in `.devconclave/` in your project, which ignores itself – nothing to add to your `.gitignore`.
 - Nothing is merged or deployed automatically. Ever.
 
 ## 🚀 Setup
@@ -190,7 +191,7 @@ Give it the end goal, the next sprint goal, dates and team hours. It drafts stor
 python3 scripts/providers.py --tier independent --task task.md --file src/app.py --ticket PROJ-42
 ```
 
-It builds a self-contained prompt, runs the CLI in an empty temp folder, falls back to the next model on errors or timeouts, counts calls per ticket and logs everything to `work/calls.csv`. No dependencies beyond Python 3.11+.
+It builds a self-contained prompt, runs the CLI in an empty temp folder, falls back to the next model on errors or timeouts, counts calls per ticket and logs everything to `.devconclave/calls.csv`. No dependencies beyond Python 3.11+.
 
 | Provider | CLI | Tested |
 |---|---|---|

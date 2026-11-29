@@ -8,8 +8,7 @@ description: Implement a ticket, GitHub issue or free prompt with devconclave - 
 Goal: as much process as the task needs, not more. Rules and scripts decide the size; humans approve at two points (spec, merge). Hand work to subagents through **files**, not long messages, and keep their answers short.
 
 Scripts: `${CLAUDE_PLUGIN_ROOT}/scripts/`. Templates: `${CLAUDE_PLUGIN_ROOT}/templates/`. Agents: `devconclave:test-writer`, `devconclave:implementer`.
-Work folder for this ticket: `<git dir>/devconclave/<ticket>/` – get it with
-`python3 -c "import sys; sys.path.insert(0, '${CLAUDE_PLUGIN_ROOT}/scripts'); import providers; print(providers.ticket_dir('.', '<ticket>'))"`.
+Work folder for this ticket: `.devconclave/<ticket>/` in the repository root (the scripts create `.devconclave/` with its own `.gitignore`, so nothing in it is ever committed).
 
 ## 0. Preconditions
 
@@ -70,7 +69,7 @@ Write a test (where it makes sense) and the change yourself, run `checks.py test
 
 ## 6. Report
 
-In a few lines: size and why, steps done, fix rounds used, external calls (`<git dir>/devconclave/calls.csv`), test result, review verdict, branch/PR link, anything left open.
+In a few lines: size and why, steps done, fix rounds used, external calls (`.devconclave/calls.csv`), test result, review verdict, branch/PR link, anything left open.
 
 ## Rules
 

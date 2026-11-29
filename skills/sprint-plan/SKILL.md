@@ -8,7 +8,7 @@ description: Plan the next sprint with devconclave - stories with acceptance cri
 Goal: a sprint plan a small team can actually finish – good tickets, honest estimates, deadlines nobody has to wait for. Models discuss, scripts do the maths, **the human decides**.
 
 Scripts: `${CLAUDE_PLUGIN_ROOT}/scripts/` · Templates: `${CLAUDE_PLUGIN_ROOT}/templates/`.
-Work folder: `<git dir>/devconclave/sprint-<name>/` (get the git dir with `git rev-parse --git-common-dir`; outside a repo use `.devconclave-work/`).
+Work folder: `.devconclave/sprint-<name>/` in the project root (never committed, it has its own `.gitignore`).
 
 ## 1. Input – ask only for what is missing
 
