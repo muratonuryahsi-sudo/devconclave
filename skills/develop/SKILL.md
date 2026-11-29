@@ -16,6 +16,7 @@ Work folder for this ticket: `.devconclave/<ticket>/` in the repository root (th
 
 ## 0. Preconditions
 
+- **Session folder is not the repository?** Many people work from a notes or workspace folder that contains the project as a subfolder. If `git rev-parse --show-toplevel` fails, look for repositories one or two levels below (`find . -maxdepth 3 -name .git -not -path '*/node_modules/*'`), take the one the user means (ask if it is unclear) and run every command of this skill from there (`cd <repo> && …`). The config `.devconclave.toml` and the work folder `.devconclave/` belong to that repository.
 - Repo root, `.devconclave.toml` present (if not: show `config.example.toml`, create only after the user agrees). The config should have `tests = "..."`.
 - Working tree clean (`git status --short`). If not, ask before going on.
 - Follow the project's own rules first (`CLAUDE.md`, `AGENTS.md`, project skills): branch names, commit style, language, who merges.

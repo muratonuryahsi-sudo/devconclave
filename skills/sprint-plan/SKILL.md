@@ -14,6 +14,8 @@ Work folder: `.devconclave/sprint-<name>/` in the project root (never committed,
 
 ## 1. Input – ask only for what is missing
 
+**Session folder is not the repository?** Many people work from a notes or workspace folder that contains the project as a subfolder. If `git rev-parse --show-toplevel` fails, look for repositories one or two levels below (`find . -maxdepth 3 -name .git -not -path '*/node_modules/*'`), take the one the user means (ask if it is unclear) and run every command of this skill from there (`cd <repo> && …`). The config `.devconclave.toml` and the work folder `.devconclave/` belong to that repository.
+
 - End goal / vision, the next sprint goal, sprint name, start and end date.
 - Team: names, hours per week in this sprint, absences. External parties the team depends on.
 - Project rules (`CLAUDE.md`, team agreements): Definition of Ready/Done, ticket language, platform, who creates tickets.
