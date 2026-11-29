@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """devconclave provider layer.
 
-The only place that talks to models outside the current Claude Code session.
-Skills ask for a *tier* ("strong", "cheap", "independent"); this module picks
-the configured model, builds a self-contained prompt, runs the provider's CLI
-in an empty temp folder and falls back to the next model on failure.
+The only place that talks to other models. Skills ask for a *tier* ("strong", "cheap",
+"independent") or one exact target; this module picks the configured model, builds a
+self-contained prompt, runs the provider (CLI in an empty temp folder, or an OpenAI-compatible
+HTTP API) and falls back to the next model on failure.
 
 Usage:
   providers.py --tier independent --task task.md [--file src/app.py ...]
                [--ticket KEY] [--purpose review] [--root .] [--config PATH] [--json]
+  providers.py --target gemini:gemini-4-hydrogen-high --task task.md ...   (one model, no fallback)
+  providers.py --list cheap,independent                                     (print configured targets)
 
 Exit codes: 0 ok · 2 all providers failed · 3 blocked/missing file or bundle too large
             4 budget exhausted · 5 config error

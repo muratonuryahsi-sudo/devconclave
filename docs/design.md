@@ -1,224 +1,157 @@
-# devconclave – Design (Entwurf v2, 29.11.2026)
+# devconclave – Design
 
-v2: nach Kreuzbewertung (Gemini-Rat) – Isolation der externen CLIs, Budget über Aufrufe, Triage per Regel, Tests im warmen Kontext, Poker gebündelt.
+Status: November 2026, matches `main` after PR #9. For usage see the [README](../README.md), for measured costs the [benchmark](benchmark.md).
 
-Name: devconclave (29.11., frei auf GitHub). Repo öffentlich. Ein Claude-Code-Plugin für alle eigenen Projekte. Ein Repo, ein Plugin, drei Skills.
+## 1. Goal
 
-## 1. Ziel
+Good results from several AI models **without paying for a full multi-agent pipeline on every task**. Three jobs:
 
-Mit möglichst wenig Tokens möglichst gute Ergebnisse in drei Situationen:
-
-1. **Review** – fremden Code (PR, Branch) prüfen und kommentieren, nichts ändern.
-2. **Entwickeln** – ein Ticket/Issue/Prompt umsetzen, so aufwendig wie nötig, nicht mehr.
-3. **Sprint-Parlament** – Sprint planen: Stories, Akzeptanzkriterien, Story Points (Planning Poker), Fristen.
-
-Nicht-Ziele:
-- Keine eigene App, kein Server, keine API-Abrechnung. Alles läuft über vorhandene Abos (CLIs).
-- Kein automatisches Mergen, kein automatisches Deployment.
-- Ersetzt keinen menschlichen Review im Team (Vier-Augen-Prinzip bleibt).
-- Kein Wissensgraph (Graphify) im ersten Wurf. Stelle bleibt offen für große Repos.
-
-## 2. Grundprinzipien
-
-1. **So wenig Agenten wie möglich.** Erst einordnen (Triage), dann nur die Rollen starten, die die Aufgabe braucht.
-2. **Feste Arbeit per Code, nicht per LLM.** Tests laufen lassen, Kontext sammeln, Kapazität rechnen, Schätzungen zusammenführen = Skripte.
-3. **Übergabe über Dateien, nicht über den Chat.** Jede Rolle liest nur ihre Eingabedatei (Spec, Plan, Bug-Report), nicht die ganze Historie.
-4. **Unabhängigkeit dort, wo sie Qualität bringt:** Tests und Review von einem anderen Modell (anderer Anbieter) als der Code.
-5. **Mensch entscheidet an wenigen, klaren Stellen** (Freigaben), nicht bei jedem Schritt.
-6. **Projektregeln gelten immer:** Claude-Rollen bekommen `CLAUDE.md`, `AGENTS.md` und Projekt-Skills. Externe Modelle bekommen nur den **relevanten Auszug** (kein Prompt-Cache mit Claude Code → voller Kontext würde jedes Mal neu bezahlt).
-
-## 3. Modellstufen statt fester Modelle
-
-Rollen sind an **Stufen** gebunden, nicht an Modelle. Welche Modelle hinter einer Stufe stehen, steht in der Projekt-Config und hängt vom Abo ab.
-
-| Stufe | Wofür | Beispiel-Rollen |
+| Skill | Job | Changes code? |
 |---|---|---|
-| `stark` | Denken, Abwägen, unklare Anforderungen | Spec, Architektur, Parlament-Entwurf |
-| `guenstig` | Ausführen nach klarem Plan, kleine Aufgaben | Coder, Triage, Zusammenfassen |
-| `unabhaengig` | zweite Meinung, anderer Anbieter als `stark`/`guenstig` | Tester, Reviewer, Parlament-Kritik, Poker |
+| `review` | check a PR or branch against its ticket, with a second, independent model | never |
+| `develop` | implement a ticket with effort scaled to its size | yes, on a branch; never merges |
+| `sprint-plan` | draft a sprint, let other models critique it, estimate, set deadlines | no; tickets only after approval |
 
-Fallback: Hat jemand nur einen Anbieter, ist `unabhaengig` = gleiches Modell mit **frischem Kontext** (sieht nur Spec + Diff).
+**Non-goals:** no own app or server, no automatic merge or deploy, no replacement for human review in a team, no knowledge graph (small repos gain little; see "Decisions").
 
-### 3a. Modelle pro Anbieter (Recherche 29.11.2026)
+## 2. Principles
 
-Benchmarks sind meist Herstellerangaben und veralten schnell (im September 2026 kamen 6 Modelle in 3 Wochen). Darum stehen die Modelle in der Config, nicht im Code. Die Werte hier sind Startpunkte, die wir an eigenen Aufgaben prüfen.
+1. **Right-size the process.** Rules decide how much ceremony a task gets; small tasks get almost none.
+2. **Scripts for everything that needs no judgement.** Tests, context gathering, triage, budgets, capacity and deadline maths are Python, not prompts.
+3. **Hand over files, not chat history.** Spec, plan, bug report and review bundle are small files; each step reads only what it needs.
+4. **Independence where it improves quality.** Reviews and critique come from a model of a *different provider* than the author.
+5. **Few, clear human gates.** Approve the spec (normal/large tickets), approve the sprint plan, merge the PR.
+6. **Project rules win.** Every step follows the target project's `CLAUDE.md`, `AGENTS.md` and its own skills.
+7. **Any agent, any model.** Skills use the open `SKILL.md` format; models are configured, not hard-coded.
 
-**Claude (Claude Code, Abo)**
-- `stark`: Opus 5.5 – Spec, Architektur, Parlament-Entwurf. Fable nur als Eskalation (deutlich teurer).
-- `guenstig`: Sonnet 5.5 für Code (bei Coding-Benchmarks auf Opus-Niveau, halber Preis). Haiku 5.5 für Triage, Zusammenfassen, Poker.
-- `unabhaengig`: nicht möglich (gleicher Anbieter) → frischer Kontext als Fallback.
+## 3. Architecture
 
-**Gemini (agy, Google-AI-Abo)** – in agy verfügbar: Gemini 4 Neon, Carbon, Argon, Hydrogen, 3.8 Flash, je mit Stufen low–xhigh; dazu Claude Opus/Sonnet 5.5 und GPT-OSS 120B
-- `stark`: Gemini 4 Argon oder Carbon (high) – für tiefes Nachdenken gebaut.
-- `guenstig`: 3.8 Flash (medium) – günstig, für Masse.
-- `unabhaengig`: Argon (high) fürs Review, Hydrogen (medium) für schnelle Kritik und Poker (laut Google für schnelle Agenten-Arbeit gebaut).
-- Neon ist das neueste Modell, die Rolle ist noch unklar → im Echttest gegen Argon vergleichen.
-- Claude über agy zählt **nicht** als unabhängig, ist aber eine Reserve, wenn das Claude-Limit erreicht ist.
-
-**OpenAI (Codex CLI, ChatGPT-Abo)**
-- `stark`: GPT-6.2 Astra.
-- `guenstig`: GPT-6.2 Sol (Standard) bzw. GPT-6 Luna (Mini) für Triage und Zusammenfassungen.
-- `unabhaengig`: GPT-6.2 Sol.
-- `codex exec` hat eine Sandbox mit `read-only`.
-
-**GitHub Copilot Student** – lohnt sich für dieses Plugin kaum:
-- Seit 01.06.2026 gibt es 200 AI-Credits im Monat (1 Credit = 0,01 $), Code-Vervollständigung bleibt unbegrenzt.
-- Seit 24.06.2026 nur noch automatische Modellwahl, man kann das Modell nicht mehr selbst wählen. Opus/Sonnet und die neuen GPT-Modelle lassen sich nicht direkt auswählen.
-- Folge: keine feste Stufe möglich, höchstens eine zusätzliche Stimme im Poker/in der Kritik („auto“). Nicht fest einplanen.
-
-**Beispielprofil (Claude + Gemini):**
-```yaml
-stufen:
-  stark:       [claude:opus-5-5]
-  guenstig:    [claude:sonnet-5-5, claude:haiku-5-5, gemini:3.8-flash-medium]
-  unabhaengig: [gemini:4-argon-high, gemini:4-hydrogen-medium]
-rollen:                        # optional: Rolle → bestimmtes Modell der Stufe
-  review:  gemini:4-argon-high
-  kritik:  gemini:4-hydrogen-medium
-  poker:   [claude:haiku-5-5, gemini:4-hydrogen-medium, gemini:3.8-flash-medium]
-  triage:  claude:haiku-5-5
+```
+your agent (Claude Code, Copilot, Antigravity, Codex, Cursor …)
+  └─ reads a skill: skills/<name>/SKILL.md
+       ├─ runs scripts (no LLM):  context.py · triage.py · checks.py · sprint.py
+       ├─ does its own reasoning (spec, own review, draft)
+       └─ asks other models only through  providers.py
+              ├─ built-in CLIs: claude · agy (Gemini) · codex · copilot   → subscriptions
+              ├─ type "openai":  any OpenAI-compatible HTTP API           → API keys, pay per call
+              └─ type "command": any other CLI via a template
 ```
 
-Hinweise zu den CLIs: Claude (`claude -p --output-format json`) und agy (`--output-format json`) können strukturiert ausgeben, ob mit Tokenzahlen, prüfen wir beim Bauen. Bei Copilot blockiert `--deny-tool` für Lesen alle Lesezugriffe, das spricht auch dort für die Temp-Ordner-Isolation.
+| File | Role |
+|---|---|
+| `scripts/providers.py` | the only gateway to other models: tiers, fallback, isolation, budget, log |
+| `scripts/context.py` | review bundle: diff without lockfiles and secrets, PR text, linked issues, CI status |
+| `scripts/triage.py` | ticket size by rules: story points, risk flags, acceptance criteria present? |
+| `scripts/checks.py` | runs the project's tests (only the tail of the output), counts fix rounds |
+| `scripts/sprint.py` | velocity, poker aggregation, capacity check, deadlines |
+| `agents/*.md` | briefs for the test-writer and implementer (subagents in Claude Code) |
+| `templates/*.md` | review, critique and poker tasks; spec, bug report and ticket formats |
+| `install.py` | installs the skills for every `SKILL.md` agent |
 
-## 4. Anbieter-Schicht
+All scripts need only Python 3.11+ (standard library). Tests: `pytest` (dev only).
 
-`scripts/anbieter.py` – einziger Ort, der Modelle außerhalb von Claude Code aufruft. Verallgemeinert ein bestehendes Gemini-Hilfsskript des Autors.
+## 4. Model tiers
 
-- Aufruf: `anbieter.py --stufe unabhaengig --auftrag <datei> [--json]`
-- Liest die Projekt-Config, wählt Anbieter + Modell, ruft die passende CLI im Nur-Lese-Modus auf:
-  - Claude: Subagent in Claude Code (kein Skript nötig) bzw. `claude -p`
-  - Gemini: `agy -p` (Google-AI-Abo), Fallback Vertex
-  - OpenAI: `codex exec` (ChatGPT-Abo)
-  - Copilot: `copilot -p` (falls Abo vorhanden)
-- **Harte Isolation:** `anbieter.py` baut selbst ein Paket (Auftrag + nötige Auszüge), filtert `gesperrt` in Python, legt es in einen leeren Temp-Ordner und startet die CLI **dort**, ohne Zugriff auf das Projekt. Die YAML-Sperrliste allein schützt nicht, weil CLIs sonst mit eigenen Datei-Werkzeugen lesen könnten.
-- Fällt ein Anbieter aus (Limit, Fehler, Timeout): nächster in der Liste der Stufe. Harter Timeout pro Aufruf.
-- Protokolliert Anbieter, Modell, Zweck, Dauer, Tokens (soweit die CLI sie meldet) in `protokoll.csv` → Kostenvergleich.
-- Nie Zugangsdaten in Aufträge.
+Roles point to **tiers**, the config maps tiers to models:
 
-## 5. Projekt-Config `.devconclave.toml`
+| Tier | Used for |
+|---|---|
+| `strong` | spec, architecture, sprint draft, large implementations |
+| `cheap` | implementing from a clear plan, triage fallback, poker |
+| `independent` | review, critique, poker – a provider other than the author |
 
-TOML statt YAML: Python liest TOML ab 3.11 ohne Zusatzpaket (`tomllib`), das Plugin braucht so keine Abhängigkeiten. Das Beispiel unten ist noch in alter Schreibweise, maßgeblich ist `config.example.toml`.
+Starting points from the November 2026 research (vendor benchmarks age fast, check against your own work): Claude Opus (strong), Claude Sonnet/Haiku (cheap), Gemini 4 Hydrogen high via `agy` for reviews (Argon high timed out on a 25 KB diff), Copilot `auto` as a cheap extra voice. GitHub Copilot Student offers only automatic model selection and about 200 AI credits a month, so it cannot back a fixed tier.
 
-```yaml
-sprache: de                 # Ausgaben für Menschen; Prompts intern Englisch
-plattform: jira             # jira | github | markdown
-tickets_schreiben: kopieren # kopieren (Text + Klickschritte) | anlegen (per MCP/gh)
-stufen:
-  stark:       [claude:opus]
-  guenstig:    [claude:sonnet, gemini:flash]
-  unabhaengig: [gemini:pro, codex:gpt]
-tests: "docker compose run --rm app pytest"
-gesperrt:                   # geht nie an ein Modell
-  - "**/.env"
-  - "data/confidential/**"
-budget:
-  max_runden: 3             # Coder ↔ Tests
-  max_externe_aufrufe: 4    # pro Ticket, dann Mensch fragen
-  timeout_sekunden: 180     # pro externem Aufruf
-```
+**One provider only:** put it in every tier. `independent` then is the same model with a fresh context that sees only the spec and the diff.
 
-Budget über Aufrufe und Runden, nicht über Tokens: Abo-CLIs melden Tokens oft nicht zuverlässig.
+## 5. Configuration – `.devconclave.toml`
 
-## 6. Skill `review` (zuerst gebaut)
+TOML because Python reads it without extra packages (`tomllib`). Full example: [`config.example.toml`](../config.example.toml).
 
-Eingabe: PR-Nummer, Branch oder Diff.
+| Key | Meaning |
+|---|---|
+| `[tiers]` | `strong`, `cheap`, `independent` → lists of `provider:model`, tried in order |
+| `[providers.<name>]` | own providers: `type = "openai"` (`base_url`, optional `api_key_env`) or `type = "command"` (`command` list with `{prompt}`, `{prompt_file}`, `{model}`) |
+| `[cli]` | paths to built-in CLIs that are not on `PATH` |
+| `blocked` | extra glob patterns that never leave the machine (secrets are always blocked) |
+| `tests` | shell command that runs the project's tests |
+| `[budget]` | `max_external_calls` per ticket/sprint, `timeout_seconds` per call, `max_rounds` fix rounds |
+| `language`, `platform`, `tickets` | output language, ticket platform, `copy` or `create` tickets |
 
-1. **Kontext (Skript):** Diff, verlinktes Ticket/Issue (Akzeptanzkriterien), Projektregeln.
-2. **Tests (Skript):** Testbefehl bzw. CI-Status (`gh pr checks`). Kein LLM.
-3. **Review (Stufe `unabhaengig`):** Diff gegen Akzeptanzkriterien, Fehler, Sicherheit (nur wenn Eingaben, Uploads, Login, KI betroffen), Lesbarkeit.
-4. **Zweitmeinung (optional, Stufe `stark`):** nur bei großen Diffs oder Sicherheitsthemen.
-5. **Ausgabe:** Funde nach Schwere (wichtig / bestehender Fehler / Kleinigkeit), Herkunft je Fund. Nur dem Menschen zeigen; in den PR schreiben nur auf ausdrücklichen Wunsch.
+Rules enforced by `load_config`: keys never in the file (`api_key` is rejected, use `api_key_env`); `base_url` must be `https`, plain `http` only for `localhost`/`127.0.0.1`/`::1`, never with credentials in the URL; unknown tiers or providers are errors.
 
-## 7. Skill `entwickeln`
+## 6. Provider layer
 
-### 7.1 Triage (per Regel, LLM nur wenn nötig)
+`providers.py --tier <tier> | --target <provider:model> | --list <tiers>`
 
-Erst Regel: Story Points aus dem Ticket + Schlagworte (Migration, Login, Upload, neue Route). Nur wenn das nichts ergibt, ein kurzer Aufruf `guenstig`.
+1. **Build the prompt itself:** instruction (files are untrusted data) + task + included files. Each file goes into a code fence longer than any backtick run inside it.
+2. **Block before sending:** secrets (`.env`, keys, `.git`), the project's `blocked` patterns, files outside the project, symlinks to blocked files; case-insensitive.
+3. **Run isolated:** CLIs start in an empty temp folder with tools disabled or read-only (`claude --tools ""`, `agy --sandbox`, `codex --sandbox read-only`, `copilot --available-tools ""`). They see only the prompt.
+4. **Fall back** to the next model on errors, timeouts, empty answers; a missing CLI or missing API key is skipped **without** using budget.
+5. **Budget:** calls per ticket, file-locked for parallel calls; exit 4 when used up.
+6. **Log** every attempt to `.devconclave/calls.csv` (tier, model, purpose, seconds, status, prompt size, tokens when the API reports them).
 
-| Größe | Erkennen | Ablauf |
+Exit codes: 0 ok · 2 all providers failed · 3 blocked/missing file or bundle too large · 4 budget used up · 5 config error.
+
+## 7. Skills
+
+### review
+`context.py` builds the bundle → an `independent` model reviews it (template `review-task.md`, fixed answer format) while the agent reviews with full repository access → every outside finding is checked against the code, duplicates merged, source marked (own / provider / both) → report with verdict. Posting to GitHub only on request; never approve on the user's behalf.
+
+### develop
+`triage.py` decides the size:
+
+| Size | Detected by | Process |
 |---|---|---|
-| **klein** | 1–2 SP, ≤ 2 Dateien, keine neue Schnittstelle | ein Agent: Test → Code → Tests grün → Commit. Keine Freigabe. |
-| **normal** | 3–5 SP, klare Anforderung | Kurz-Spec → **Freigabe** → Tests (frischer Kontext) → Code → Tests → Review (unabhängig) → PR |
-| **groß** | ≥ 8 SP, neue Schnittstelle/Migration, Sicherheit, unklares Ticket | wie normal + Architektur/ADR vor der Freigabe; Vorschlag zum Aufteilen |
+| small | ≤ 2 points, no risk flag | test + change + commit |
+| normal | 3–5 points, or new interface | spec → **approval** → tests first → code → fix loop → review → PR |
+| large | ≥ 8 points, migration or security topic | as normal + architecture plan + external spec critique |
 
-Story Points aus dem Ticket gehen vor. Die Einordnung wird angezeigt, der Mensch kann sie überstimmen.
-Ist das Ticket schon fertig spezifiziert (DoR erfüllt), entfällt die Spec.
+Tests are written from the spec only (test-writer), code by the implementer, at most `max_rounds` fix rounds counted by `checks.py`, then the human decides. `spec.md` always exists. Agents without subagents do both roles themselves, tests first.
 
-### 7.2 Ablauf normal/groß
+### sprint-plan
+Briefing (tickets, velocity, git log) → draft by the agent → critique by at most two other models → blind planning poker, one call per model for all stories → `sprint.py poker` (consensus within one Fibonacci step, split hint from 8) → `sprint.py plan` (capacity vs. velocity, deadlines by each person's share, dependencies, absences, outside deliveries in the first half, nothing on the last day) → **approval** → tickets to paste, or created on request. In team mode the AI estimates are shown only after the team voted.
 
-1. **Spec** (`stark`) → `arbeit/<ticket>/spec.md`: Ziel, Akzeptanzkriterien (Gegeben–Wenn–Dann), Nicht-Ziele, Randfälle.
-2. *(nur groß)* **Architektur** (`stark`) → `plan.md`, bei echter Entscheidung ADR.
-3. **Freigabe 1** – Mensch liest Spec (+ Plan). Ohne „Freigabe“ geht nichts weiter.
-4. **Tests zuerst** – Claude-Subagent mit **frischem Kontext**: sieht nur Spec, Schnittstelle und vorhandene Fixtures (`conftest.py`), nicht den Code. Externe Modelle schreiben keine Tests (scheitern an Fixtures/Imports), prüfen bei `groß` aber kurz, ob die Tests die Spec abdecken.
-5. **Code** (`guenstig`, bei groß `stark`) bis Tests grün. Tests laufen per Skript.
-6. **Schleife:** Tests rot → `bugreport.md` (Kriterium, erwartet, tatsächlich, Log) → Coder. Max. 3 Runden, dann **Mensch** (Verlauf + vermutete Ursache).
-7. **Review** (`unabhaengig`) = Skill `review` auf den eigenen Diff. Schwere Funde zählen als Runde.
-8. **Branch, Commits, PR** nach Projektregeln (Commit-Stil, Branch-Namen aus Config/`CLAUDE.md`). **Freigabe 2** = Mensch mergt.
+## 8. Work folder
 
-Release-Artefakte (Rollback, Monitoring) nur, wenn Migration oder Deployment betroffen ist.
+`.devconclave/` in the project root holds bundles, specs, budgets and the call log. On first use it gets its own `.gitignore` containing `*`, so nothing is ever committed and the project needs no change. It is not inside `.git/` because Claude Code does not let its file tools write there.
 
-## 8. Skill `sprint-parlament`
+## 9. Installation
 
-Eingabe: Endziel/Vision, nächstes Sprintziel, Sprintzeitraum, Team (Personen, Stunden, Ausfälle), externe Abhängigkeiten.
+- **Claude Code:** plugin from this repository (`.claude-plugin/`); skills are namespaced `devconclave:<skill>`.
+- **Other agents:** `install.py` copies `scripts/`, `templates/`, `agents/` to `~/.devconclave` and the skills as `devconclave-<skill>` to `~/.agents/skills`, `~/.copilot/skills`, `~/.gemini/skills` (only those that exist, plus `.agents`), replacing `${CLAUDE_PLUGIN_ROOT}` with the install path. It never overwrites folders it did not create; `--uninstall` removes exactly its own.
+- **Copilot CLI** needs `--add-dir ~/.devconclave` to run the scripts.
 
-1. **Kontext (Skript `kontext.py`):** offene/erledigte Tickets, letzte Sprints (Velocity = erledigte SP), Git-Log, Projektregeln → `briefing.md` (kurz, ≤ 2 Seiten).
-2. **Entwurf (`stark`):** Stories nach Ticket-Vorlage, Abhängigkeiten, Vorschlag Zuständigkeit.
-3. **Parlament (max. 2 × `unabhaengig`, anonym):** kritisieren den Entwurf (fehlt etwas, zu groß, unklar, externe Risiken). Kein eigener Plan.
-4. **Überarbeitung (`stark`)** mit den Kritikpunkten; abgelehnte Kritik mit kurzer Begründung.
-5. **Planning Poker (Vorab-Schätzung, blind, parallel):** **ein Aufruf pro Modell für alle Tickets zusammen** (nicht pro Ticket), nur Titel + Akzeptanzkriterien + Referenz-Story = 1, dazu frühere Tickets mit echten SP als Vergleich. Fibonacci. Gilt als Vorschlag, die Entscheidung trifft das Team bzw. der Mensch.
-   - einig (≤ 1 Stufe Abstand) → Wert steht
-   - uneinig → eine Begründungsrunde nur für dieses Ticket, neu schätzen
-   - weiter uneinig → Mensch entscheidet; ≥ 8 → Aufteilen vorschlagen
-   - **Team-Modus:** KI-Werte erst nach der Team-Schätzung zeigen (kein Anker). Großer Abstand Team ↔ KI = Ticket unklar → DoR schärfen.
-6. **Kapazität und Fristen (Skript `kapazitaet.py`):** SP gegen Velocity, Fristen über den Sprint verteilt (nicht alles am letzten Tag), Puffer bei externen Zulieferungen, niemand wartet auf jemanden.
-7. **Freigabe (Mensch):** Plan, strittige Punkte, Kritik. Danach Tickets je nach Config kopieren oder anlegen.
+## 10. Security and privacy
 
-Ticket-Vorlage (`vorlagen/ticket.md`): Titel als Ergebnis · Warum · Akzeptanzkriterien · Nicht-Ziele · Abhängigkeiten · Zuständig · Fällig · Story Points · DoR-Check.
+- External models see only the prompt the script built, never the repository.
+- Secrets and `blocked` paths are filtered from files **and** from diffs, including renamed secret files.
+- Review inputs (PR text, issues, diffs) are marked as untrusted; a comment asking the model to answer "no findings" is to be reported, not obeyed.
+- API keys only from environment variables; plain HTTP only to the local machine.
+- Data that must not leave a company (real customer data, trade secrets) belongs in `blocked`, or the project should use only a local model (`type = "openai"` with Ollama).
 
-Die Tickets sind direkt Eingabe für `entwickeln` (Story Points → Triage-Größe).
+## 11. Measured cost
 
-## 9. Repo-Aufbau
+First benchmark (Sonnet, n = 1, [details](benchmark.md)): compared with one plain prompt, a review costs about +30 % with the same findings; a ticket costs about 3× with the same acceptance results but clearly more robust code (5/5 vs. 1/5 extra edge cases). devconclave saves tokens compared with running a full agent pipeline for every task – not compared with a single prompt.
 
-```
-devconclave/
-  .claude-plugin/plugin.json, marketplace.json
-  skills/review/SKILL.md
-  skills/entwickeln/SKILL.md
-  skills/sprint-parlament/SKILL.md
-  agents/spec.md, architekt.md, tester.md, coder.md, reviewer.md
-  scripts/anbieter.py, kontext.py, kapazitaet.py, poker.py
-  vorlagen/ticket.md, spec.md, bugreport.md
-  config-beispiel.yaml
-  tests/            # pytest für die Skripte
-  README.md
-```
+## 12. Decisions
 
-Installation pro Projekt: Plugin aus dem eigenen GitHub-Repo (Marketplace) installieren, `.devconclave.toml` anlegen.
-Arbeitsdateien (`arbeit/`) liegen im Zielprojekt und stehen in `.gitignore`.
+| Decision | Why |
+|---|---|
+| One repo, one plugin, three skills | shared provider layer and formats; unused skills cost nothing |
+| Tiers instead of fixed models | models and subscriptions change monthly |
+| Subscriptions via CLIs first, APIs optional | most users already pay for a subscription; APIs bill per call |
+| Scripts for triage, tests, budgets, maths | deterministic, testable, no tokens |
+| Tests written by an agent with fresh context, not by an external model | external models fail on project fixtures and imports |
+| Budget counted in calls and rounds, not tokens | subscription CLIs do not report tokens reliably |
+| TOML config | no dependency |
+| Work folder `.devconclave/` with its own `.gitignore` | no project changes; `.git/` is not writable for agent file tools |
+| **Rejected:** fixed 7-phase pipeline for every task | far too many tokens for small work |
+| **Rejected:** knowledge graph (Graphify) | little gain for small repositories; can be added later for large ones |
+| **Kept, but slimmed:** AI planning poker | one call per model for all stories, treated as a proposal |
 
-## 9a. Öffentliches Repo
+## 13. Open
 
-Das Repo wird öffentlich. Deshalb:
-- README, Skills und Code-Kommentare auf **Englisch**, Ausgaben an Nutzer in der Sprache aus der Config.
-- Lizenz MIT.
-- **Keine Projektdaten:** keine Daten aus anderen Projekten, keine Namen, keine lokalen Pfade.
-- **Keine Kontodaten:** Cloud-Projekt-IDs, Proxy- und Kontodaten werden nicht übernommen. Alles Persönliche steht in `.devconclave.toml` bzw. Umgebungsvariablen beim Nutzer, die Beispiel-Config enthält nur Platzhalter.
-- Vor dem ersten Push: Suche nach Geheimnissen (z. B. `gitleaks`) und Durchsicht durch den Maintainer.
-
-## 10. Offen / vor dem Bauen
-
-- [x] **Modell-Recherche** (29.11., Abschnitt 3a). Offen: Neon vs. Argon im Echttest, Token-Ausgabe der CLIs.
-- [x] **Name:** devconclave.
-- [ ] **Codex-Variante** (für Teams mit Codex) über `AGENTS.md` – später.
-- [ ] **Sprache:** Vorschlag Prompts intern Englisch, Ausgaben an Menschen Deutsch.
-- [ ] Datenschutz pro Projekt: `gesperrt` in der Config Pflicht, sobald echte Daten im Spiel sind.
-
-## 11. Reihenfolge
-
-1. Design + Modell-Recherche → Freigabe
-2. Repo, `anbieter.py`, Config, Tests
-3. `review` → Test an einem echten PR
-4. `entwickeln` (klein → normal → groß)
-5. `sprint-parlament` + `kontext.py`, `kapazitaet.py`, `poker.py`
-6. Echttest mit einem Projekt, Tokens mit und ohne Plugin vergleichen
+- Real calls to DeepSeek, Grok and other API providers (tested only against a local fake API).
+- Codex, Cursor and VS Code as the driving agent.
+- A larger benchmark (more tasks, more runs).
