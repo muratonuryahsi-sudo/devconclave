@@ -24,3 +24,37 @@ timeout_seconds = 180    # per external call
 # Copilot desktop app is found automatically.
 # [cli]
 # codex = "~/.local/bin/codex"
+
+# ---------------------------------------------------------------------------
+# Own providers – use any model, not only the built-in CLIs
+# (claude, gemini = agy, codex, copilot). Then use "<name>:<model>" in [tiers].
+#
+# OpenAI-compatible HTTP APIs. COST MONEY PER CALL (no subscription).
+# The key comes only from an environment variable, never from this file.
+#
+# [providers.deepseek]
+# type = "openai"
+# base_url = "https://api.deepseek.com/v1"
+# api_key_env = "DEEPSEEK_API_KEY"          # tiers: "deepseek:deepseek-chat"
+#
+# [providers.grok]
+# type = "openai"
+# base_url = "https://api.x.ai/v1"
+# api_key_env = "XAI_API_KEY"               # tiers: "grok:grok-4"
+#
+# [providers.openrouter]                    # hundreds of models behind one key
+# type = "openai"
+# base_url = "https://openrouter.ai/api/v1"
+# api_key_env = "OPENROUTER_API_KEY"        # tiers: "openrouter:mistralai/mistral-large"
+#
+# [providers.local]                         # Ollama / LM Studio on your machine, free
+# type = "openai"
+# base_url = "http://localhost:11434/v1"    # tiers: "local:qwen3:8b"
+#
+# Any other CLI: {prompt} = prompt text, {prompt_file} = path to a file with it, {model} = model name
+# [providers.qwen]
+# type = "command"
+# command = ["qwen", "-p", "{prompt}", "--model", "{model}"]
+#
+# Only ONE provider? Put it in every tier. "independent" then means the same model
+# with a fresh context (it only sees the spec and the diff) – still a useful second look.
