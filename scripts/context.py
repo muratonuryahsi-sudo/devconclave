@@ -20,11 +20,13 @@ import subprocess
 import sys
 from pathlib import Path
 
-from providers import work_dir
+from providers import CONFIG_NAME, DEFAULT_BLOCKED, ConfigError, _matches, load_config, work_dir
 
 LOCKFILES = ["package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb", "uv.lock",
              "poetry.lock", "Pipfile.lock", "Cargo.lock", "go.sum", "composer.lock", "Gemfile.lock"]
-JIRA_KEY = re.compile(r"\b[A-Z][A-Z0-9]+-\d+\b")
+JIRA_KEY = re.compile(r"\b([A-Z][A-Z0-9]+)-\d+\b")
+NOT_TICKETS = {"UTF", "SHA", "ISO", "RFC", "HTTP", "HTTPS", "TLS", "SSL", "CVE", "MD", "AES", "RSA", "DIN",
+               "EN", "IEC", "PEP", "ES", "GPT", "CP", "WIN", "X"}
 GITHUB_REF = re.compile(r"(?<![\w/])#\d+\b")
 MAX_ISSUES = 3
 
@@ -39,7 +41,7 @@ def _default_runner(cmd, **kwargs):
 
 def _run(runner, cmd, root, check=True) -> str:
     try:
-        proc = runner(cmd, cwd=root, capture_output=True, text=True, timeout=120)
+        proc = runner(cmd, cwd=root, capture_output=True, text=True, errors="replace", timeout=120)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise ContextError(f"{' '.join(cmd[:3])} failed: {e}") from e
     if check and proc.returncode != 0:
@@ -50,16 +52,34 @@ def _run(runner, cmd, root, check=True) -> str:
 # ---------- pure helpers ----------
 
 def ticket_keys(text: str) -> list[str]:
-    found = JIRA_KEY.findall(text) + GITHUB_REF.findall(text)
+    jira = [m.group(0) for m in JIRA_KEY.finditer(text) if m.group(1) not in NOT_TICKETS]
+    found = jira + GITHUB_REF.findall(text)
     return list(dict.fromkeys(found))  # unique, keep order
 
 
+_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
+
+
 def _unquote(path: str) -> str:
-    """Undo git's path quoting: "b/\\303\\244.py" -> b/ä.py"""
-    if len(path) >= 2 and path[0] == path[-1] == '"':
-        raw = path[1:-1].encode("latin-1", "backslashreplace").decode("unicode_escape")
-        return raw.encode("latin-1").decode("utf-8", "replace")
-    return path
+    """Undo git's C-style path quoting at byte level: "b/\\342\\202\\254.py" -> b/€.py"""
+    if not (len(path) >= 2 and path[0] == path[-1] == '"'):
+        return path
+    body, out, i = path[1:-1], bytearray(), 0
+    while i < len(body):
+        ch = body[i]
+        if ch == "\\" and i + 1 < len(body):
+            nxt = body[i + 1]
+            if body[i + 1:i + 4].isdigit() and len(body[i + 1:i + 4]) == 3:
+                out.append(int(body[i + 1:i + 4], 8) & 0xFF)
+                i += 4
+                continue
+            if nxt in _ESCAPES:
+                out.append(_ESCAPES[nxt])
+                i += 2
+                continue
+        out += ch.encode("utf-8")
+        i += 1
+    return out.decode("utf-8", "replace")
 
 
 def _section_name(part: str) -> str:
@@ -69,6 +89,10 @@ def _section_name(part: str) -> str:
             if line.startswith(prefix) and line[4:] != "/dev/null":
                 name = _unquote(line[4:])
                 return name[2:] if name.startswith(side) else name
+    for line in lines[1:8]:  # pure rename/copy: no +++ line
+        for marker in ("rename to ", "copy to "):
+            if line.startswith(marker):
+                return _unquote(line[len(marker):])
     header = lines[0][len("diff --git "):]
     m = re.fullmatch(r'"?a/(.+?)"? "?b/\1"?', header)  # binary/mode-only change: same path twice
     return _unquote(f'"{m.group(1)}"') if m and "\\" in m.group(1) else (m.group(1) if m else header)
@@ -87,12 +111,24 @@ def changed_files(diff: str) -> list[str]:
     return [name for name, _ in _sections(diff)]
 
 
+def blocked_patterns(root: Path) -> list[str]:
+    """Secrets and the project's blocked paths never go into a bundle, not even as a diff."""
+    cfg = Path(root) / CONFIG_NAME
+    if cfg.exists():
+        try:
+            return load_config(cfg).blocked
+        except ConfigError:
+            pass
+    return list(DEFAULT_BLOCKED)
+
+
 def filter_diff(diff: str, extra_ignore: list[str] | None = None) -> tuple[str, list[str]]:
-    patterns = LOCKFILES + list(extra_ignore or [])
+    """Remove lockfiles, secrets (always) and extra patterns from a diff."""
+    patterns = LOCKFILES + DEFAULT_BLOCKED + list(extra_ignore or [])
     kept, dropped = [], []
     for name, part in _sections(diff):
         base = name.rsplit("/", 1)[-1]
-        if any(fnmatch.fnmatchcase(name, p) or fnmatch.fnmatchcase(base, p) for p in patterns):
+        if any(_matches(name, p) or fnmatch.fnmatchcase(base, p) for p in patterns):
             dropped.append(name)
         else:
             kept.append(part)
@@ -112,6 +148,16 @@ def _issues(keys: list[str], root: Path, runner) -> dict:
     return issues
 
 
+def _checks(runner, pr: str, root: Path) -> str:
+    try:
+        proc = runner(["gh", "pr", "checks", pr], cwd=root, capture_output=True, text=True,
+                      errors="replace", timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"checks unavailable: {e}"
+    out, err = (proc.stdout or "").strip(), (proc.stderr or "").strip()
+    return out or (f"checks unavailable: {err[:200]}" if err else "no checks reported")
+
+
 def gather(root: Path, *, pr: str | None = None, base: str = "main", ignore: list[str] | None = None,
            runner=None) -> dict:
     runner = runner or _default_runner
@@ -122,7 +168,7 @@ def gather(root: Path, *, pr: str | None = None, base: str = "main", ignore: lis
         except ValueError as e:
             raise ContextError(f"unexpected answer from gh pr view: {e}") from e
         diff = _run(runner, ["gh", "pr", "diff", pr], root)
-        ci = _run(runner, ["gh", "pr", "checks", pr], root, check=False).strip() or "no checks reported"
+        ci = _checks(runner, pr, root)
         title, body, url = info.get("title", ""), info.get("body") or "", info.get("url", "")
         ref_text = " ".join([title, body, info.get("headRefName", "")])
     else:
@@ -132,7 +178,7 @@ def gather(root: Path, *, pr: str | None = None, base: str = "main", ignore: lis
         title, body, url, ci = branch, "Commits:\n" + log, "", "not checked (local branch)"
         ref_text = " ".join([branch, log])
     keys = ticket_keys(ref_text)
-    filtered, dropped = filter_diff(diff, ignore)
+    filtered, dropped = filter_diff(diff, blocked_patterns(root) + list(ignore or []))
     return {"title": title, "body": body, "url": url, "tickets": keys, "issues": _issues(keys, root, runner),
             "ci": ci, "diff": filtered, "files": changed_files(filtered), "dropped": dropped}
 

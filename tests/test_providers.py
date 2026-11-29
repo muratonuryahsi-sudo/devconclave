@@ -415,3 +415,22 @@ def test_bundle_inside_git_work_dir_is_allowed(tmp_path):
     cfg = p.load_config_defaults()
     assert not p.is_blocked(bundle, tmp_path, cfg.blocked)
     assert p.is_blocked(tmp_path / ".git" / "config", tmp_path, cfg.blocked)
+
+
+def test_symlink_in_work_dir_to_secret_is_blocked(tmp_path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / ".env").write_text("S=1", encoding="utf-8")
+    wd = tmp_path / ".git" / "devconclave"
+    wd.mkdir()
+    (wd / "meta.md").symlink_to(tmp_path / ".env")
+    assert p.is_blocked(wd / "meta.md", tmp_path, p.load_config_defaults().blocked)
+
+
+def test_root_behind_symlink_is_not_outside(tmp_path):
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / "app.py").write_text("x", encoding="utf-8")
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    assert not p.is_blocked(link / "app.py", link, [])
+    assert not p.is_blocked(link / "app.py", real, [])

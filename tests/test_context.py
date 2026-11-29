@@ -203,3 +203,78 @@ def test_main_prints_summary(tmp_path, monkeypatch, capsys):
     assert summary["files"] == ["app.py"]
     assert (tmp_path / ".devconclave-work").exists()
     assert summary["bundle"].endswith("review-feature_x")
+
+
+# ---------- review findings (dogfooding) ----------
+
+SECRET_DIFF = """diff --git a/.env b/.env
+--- a/.env
++++ b/.env
+@@ -0,0 +1 @@
++API_KEY=abc
+diff --git a/certs/server.key b/certs/server.key
+--- a/certs/server.key
++++ b/certs/server.key
+@@ -0,0 +1 @@
++KEY
+diff --git a/app.py b/app.py
+--- a/app.py
++++ b/app.py
+@@ -1 +1 @@
+-x
++y
+"""
+
+
+def test_filter_diff_drops_secrets_by_default():
+    out, dropped = c.filter_diff(SECRET_DIFF)
+    assert "API_KEY" not in out and "KEY\n" not in out.replace("API_KEY", "")
+    assert dropped == [".env", "certs/server.key"]
+    assert "app.py" in out
+
+
+def test_filter_diff_uses_config_blocked(tmp_path):
+    (tmp_path / ".devconclave.toml").write_text('blocked = ["**/app.py"]\n[tiers]\nstrong = ["claude:opus"]\n')
+    assert c.blocked_patterns(tmp_path)[-1] == "**/app.py"
+    out, dropped = c.filter_diff(SECRET_DIFF, c.blocked_patterns(tmp_path))
+    assert "app.py" in dropped
+
+
+def test_ignore_with_double_star_matches_root_files():
+    diff = "diff --git a/dist/app.js b/dist/app.js\n--- a/dist/app.js\n+++ b/dist/app.js\n@@ -1 +1 @@\n-a\n+b\n"
+    assert c.filter_diff(diff, ["**/dist/**"])[1] == ["dist/app.js"]
+
+
+def test_unquote_keeps_non_latin_characters():
+    assert c._unquote('"b/\\342\\202\\254\\tfile.py"') == "b/€\tfile.py"
+    assert c._unquote('"b/€\\tfile.py"') == "b/€\tfile.py"
+
+
+def test_pure_rename_uses_new_name():
+    diff = ("diff --git a/uv.lock b/old/uv.lock\nsimilarity index 100%\n"
+            "rename from uv.lock\nrename to old/uv.lock\n")
+    assert c.changed_files(diff) == ["old/uv.lock"]
+    assert c.filter_diff(diff)[1] == ["old/uv.lock"]
+
+
+@pytest.mark.parametrize("text", ["handle UTF-8 and HTTP-404", "SHA-256 and ISO-8601", "CVE-2024-1234 fix"])
+def test_technical_codes_are_no_tickets(text):
+    assert c.ticket_keys(text) == []
+
+
+def test_failed_checks_command_is_reported(tmp_path):
+    def run(cmd, **kw):
+        if cmd[:3] == ["gh", "pr", "view"]:
+            return subprocess.CompletedProcess(cmd, 0, json.dumps({"title": "t", "body": "", "url": "u",
+                                                                   "headRefName": "h", "baseRefName": "m"}), "")
+        if cmd[:3] == ["gh", "pr", "diff"]:
+            return subprocess.CompletedProcess(cmd, 0, DIFF, "")
+        return subprocess.CompletedProcess(cmd, 1, "", "HTTP 401: Bad credentials")
+    assert "401" in c.gather(tmp_path, pr="5", runner=run)["ci"]
+
+
+def test_run_decodes_invalid_utf8_safely(tmp_path):
+    def run(cmd, **kw):
+        assert kw.get("errors") == "replace"
+        return subprocess.CompletedProcess(cmd, 0, "ok", "")
+    assert c._run(run, ["git", "diff"], tmp_path) == "ok"

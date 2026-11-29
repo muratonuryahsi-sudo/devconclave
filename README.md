@@ -128,7 +128,13 @@ Only one subscription? Then *independent* falls back to the same model with a **
 ## 🚀 Setup
 
 > [!IMPORTANT]
-> The skills are not ready yet. The provider layer below already works.
+> `review` works. `develop` and `sprint-plan` are next.
+
+```text
+/plugin install devconclave --marketplace muratonuryahsi-sudo/devconclave
+```
+
+Older Claude Code versions:
 
 ```text
 /plugin marketplace add muratonuryahsi-sudo/devconclave
@@ -150,7 +156,16 @@ max_external_calls = 4   # per ticket, then you decide
 timeout_seconds = 180
 ```
 
-### Provider layer (works today)
+### Review a pull request
+
+```text
+/devconclave:review 12          # a PR
+/devconclave:review             # current branch vs main
+```
+
+`context.py` builds a small bundle (diff without lockfiles and secrets, PR text, linked issues, CI status), a model of another provider reviews it, Claude reviews with full repo access, then every outside finding is checked against the code before you see it. Comments only – nothing is posted or changed unless you ask.
+
+### Provider layer
 
 `scripts/providers.py` is the single gateway to other models. Skills call it like this:
 
@@ -171,7 +186,7 @@ It builds a self-contained prompt, runs the CLI in an empty temp folder, falls b
 
 - [x] Design and model research
 - [x] Provider layer with isolation, fallback and per-ticket budget
-- [ ] `review`
+- [x] `review` – your own review plus an independent model, findings verified and merged
 - [ ] `develop` (small → normal → large)
 - [ ] `sprint-plan` with context, poker and capacity scripts
 - [ ] Real-world test: token use with vs. without devconclave

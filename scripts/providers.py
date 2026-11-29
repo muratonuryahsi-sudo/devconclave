@@ -172,19 +172,17 @@ def load_config_defaults() -> Config:
 
 def is_blocked(path: Path, root: Path, patterns: list[str]) -> bool:
     """True if the file is outside root or matches a blocked pattern (symlinks resolved)."""
-    root = Path(root).resolve()
-    candidates = {Path(path).absolute(), Path(path).resolve()}
+    roots = {Path(root).absolute(), Path(root).resolve()}  # root itself may sit behind a symlink
+    resolved = Path(path).resolve()
     own = work_dir(root)  # our bundles (may live in .git, even outside root for worktrees)
-    if all(c == own or own in c.parents for c in candidates) and ".." not in Path(path).parts:
+    if (resolved == own or own in resolved.parents) and ".." not in Path(path).parts:
         return False
-    for c in candidates:
-        try:
-            rel = c.relative_to(root).as_posix()
-        except ValueError:
-            return True
-        if any(_matches(rel, pat) for pat in patterns):
-            return True
-    return False
+    rels = []
+    for c in {Path(path).absolute(), resolved}:
+        rels += [c.relative_to(r).as_posix() for r in roots if c == r or r in c.parents]
+    if not any(resolved == r or r in resolved.parents for r in roots):
+        return True  # the real file is outside the project
+    return any(_matches(rel, pat) for rel in rels for pat in patterns)
 
 
 def build_prompt(task: str, files: list[Path], root: Path, blocked: list[str]) -> str:
