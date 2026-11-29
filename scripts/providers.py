@@ -19,7 +19,6 @@ import argparse
 import csv
 import datetime as _dt
 import fnmatch
-import functools
 import json
 import re
 import shutil
@@ -231,22 +230,19 @@ def build_command(target: Target, prompt: str) -> list[str]:
 
 # ---------- budget and log ----------
 
-@functools.lru_cache(maxsize=32)
-def _git_common_dir(root: str) -> str | None:
-    try:
-        proc = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=root,
-                              capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return proc.stdout.strip() if proc.returncode == 0 and proc.stdout.strip() else None
+WORK_NAME = ".devconclave"
 
 
 def work_dir(root: Path) -> Path:
-    """Scratch space for budgets, logs and bundles. Inside the (shared) git dir when possible: never
-    committed, no .gitignore needed, same for all worktrees. Otherwise .devconclave-work/ in the root."""
-    root = Path(root).resolve()
-    git = _git_common_dir(str(root))
-    return Path(git).resolve() / "devconclave" if git else root / ".devconclave-work"
+    """Scratch space for budgets, logs, bundles and specs: <root>/.devconclave/.
+    It carries its own .gitignore ("*"), so it is never committed and the project needs no change.
+    (Not inside .git: Claude Code does not let its file tools write there.)"""
+    wd = Path(root).resolve() / WORK_NAME
+    ignore = wd / ".gitignore"
+    if not ignore.exists():
+        wd.mkdir(parents=True, exist_ok=True)
+        ignore.write_text("*\n", encoding="utf-8")
+    return wd
 
 
 def ticket_dir(root: Path, ticket: str) -> Path:

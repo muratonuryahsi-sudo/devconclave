@@ -139,12 +139,18 @@ def _git(*args, cwd):
                    capture_output=True)
 
 
-def test_work_dir_prefers_git_dir(tmp_path):
+def test_work_dir_is_ignored_folder_in_project(tmp_path):
     _git("init", "-q", cwd=tmp_path)
-    assert c.work_dir(tmp_path) == (tmp_path / ".git" / "devconclave").resolve()
+    wd = c.work_dir(tmp_path)
+    assert wd == (tmp_path / ".devconclave").resolve()
+    (wd / "review-1").mkdir()
+    (wd / "review-1" / "spec.md").write_text("x")
+    status = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all"], cwd=tmp_path,
+                            capture_output=True, text=True, check=True).stdout
+    assert status == ""  # never shows up, no change to the project's .gitignore needed
 
 
-def test_work_dir_of_worktree_is_shared_git_dir(tmp_path):
+def test_work_dir_of_worktree_is_inside_worktree(tmp_path):
     main = tmp_path / "main"
     main.mkdir()
     _git("init", "-q", cwd=main)
@@ -152,7 +158,7 @@ def test_work_dir_of_worktree_is_shared_git_dir(tmp_path):
     _git("add", ".", cwd=main)
     _git("commit", "-qm", "a", cwd=main)
     _git("worktree", "add", "-q", str(tmp_path / "wt"), cwd=main)
-    assert c.work_dir(tmp_path / "wt") == (main / ".git" / "devconclave").resolve()
+    assert c.work_dir(tmp_path / "wt") == (tmp_path / "wt" / ".devconclave").resolve()
 
 
 SPECIAL = """diff --git a/my file.py b/my file.py
@@ -188,7 +194,8 @@ def test_filter_diff_never_loses_sections():
 
 
 def test_work_dir_without_git(tmp_path):
-    assert c.work_dir(tmp_path) == tmp_path / ".devconclave-work"
+    assert c.work_dir(tmp_path) == (tmp_path / ".devconclave").resolve()
+    assert (tmp_path / ".devconclave" / ".gitignore").read_text() == "*\n"
 
 
 def test_main_prints_summary(tmp_path, monkeypatch, capsys):
@@ -201,7 +208,7 @@ def test_main_prints_summary(tmp_path, monkeypatch, capsys):
     assert c.main(["review", "--root", str(tmp_path)]) == 0
     summary = json.loads(capsys.readouterr().out)
     assert summary["files"] == ["app.py"]
-    assert (tmp_path / ".devconclave-work").exists()
+    assert (tmp_path / ".devconclave").exists()
     assert summary["bundle"].endswith("review-feature_x")
 
 
