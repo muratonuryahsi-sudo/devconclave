@@ -32,6 +32,8 @@ class SprintError(Exception):
 # ---------- velocity ----------
 
 def velocity(items: list[dict], last: int = 3) -> dict:
+    if last < 1:
+        raise SprintError("--last must be at least 1")
     per_sprint: dict[str, float] = {}
     for it in items:
         if it.get("sprint") is None:
@@ -54,15 +56,18 @@ def _snap(value) -> int | None:
 
 
 def parse_estimates(text: str) -> dict:
-    """First JSON object in a model answer → {key: number}."""
-    for chunk in re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.S) + re.findall(r"\{.*\}", text, re.S):
+    """First JSON object in a model answer → {key: number}. Tolerates fences, nesting and noise."""
+    decoder = json.JSONDecoder()
+    for i, ch in enumerate(text):
+        if ch != "{":
+            continue
         try:
-            data = json.loads(chunk)
+            data, _ = decoder.raw_decode(text, i)
         except ValueError:
             continue
         if isinstance(data, dict) and isinstance(data.get("estimates"), dict):
             data = data["estimates"]
-        if isinstance(data, dict):
+        if isinstance(data, dict) and data:
             return data
     raise SprintError("no JSON object with estimates found in the answer")
 
@@ -134,7 +139,7 @@ def plan(draft: dict, velocity: float | None) -> dict:
     points = {}
     for st in stories:
         pts = st.get("points")
-        if not isinstance(pts, (int, float)) or isinstance(pts, bool):
+        if not isinstance(pts, (int, float)) or isinstance(pts, bool) or pts <= 0:
             warnings.append(f"{st['key']}: no points – estimate it first (counted as 1)")
             pts = 1
         points[st["key"]] = pts
@@ -158,33 +163,46 @@ def plan(draft: dict, velocity: float | None) -> dict:
     last_ok = days[-2]                          # never plan for the last day
     external_cap = days[max(0, len(days) // 2 - 1)]  # outside deliveries: first half, buffer for delays
 
-    due, used = {}, {}
+    due, used, warned_absent = {}, {}, set()
     for st in _order(stories, warnings):
         key, who = st["key"], st.get("assignee")
         if not who:
             warnings.append(f"{key}: no assignee")
         elif who not in hours:
             warnings.append(f"{key}: assignee {who} is not in the team list")
-        my_days = personal.get(who) or days
+        my_days = personal.get(who)
+        if who in personal and not my_days and who not in warned_absent:
+            warnings.append(f"{who} is absent the whole sprint – reassign their stories")
+            warned_absent.add(who)
+        my_days = my_days or days
+        plan_days = [d for d in my_days if d <= last_ok] or my_days  # 100 % of a share ends on last_ok
         share = rate_total * (hours[who] / total_hours) if who in hours else rate_total
-        per_day = max(share, 0.001) / max(len(my_days), 1)
+        per_day = max(share, 0.001) / len(plan_days)
         used[who] = used.get(who, 0) + points[key]
-        target = my_days[min(math.ceil(used[who] / per_day) - 1, len(my_days) - 1)]
-        earliest = max([due[d] + timedelta(days=1) for d in st.get("depends_on") or [] if d in due],
-                       default=start)
-        while target < earliest or target.weekday() >= 5:
-            target += timedelta(days=1)
+        idx = max(0, math.ceil(round(used[who] / per_day, 6)) - 1)
+        target = plan_days[idx] if idx < len(plan_days) else days[-1]
+        deps = [d for d in st.get("depends_on") or [] if d in due]
+        earliest = max([due[d] + timedelta(days=1) for d in deps], default=start)
+        if target < earliest:
+            target = next((d for d in my_days if d >= earliest), earliest)
+            while target.weekday() >= 5:
+                target += timedelta(days=1)
         cap = external_cap if st.get("external") else last_ok
         if target > cap:
-            if st.get("external"):
-                reason = "outside delivery, keep a buffer"
-            elif who in hours:
-                reason = (f"{who} has {used[who]:g} points up to here, share of the velocity is {share:.1f} – "
-                          f"move or split work")
+            if earliest > cap:
+                warnings.append(f"{key}: depends on {', '.join(deps)} – cannot be done by {cap.isoformat()}, "
+                                f"earliest {min(target, days[-1]).isoformat()}; reorder or move to the next sprint")
+                target = min(target, days[-1])
             else:
-                reason = "too much for one sprint"
-            warnings.append(f"{key}: due {target.isoformat()} is after {cap.isoformat()} ({reason})")
-            target = cap
+                if st.get("external"):
+                    reason = "outside delivery, keep a buffer"
+                elif who in hours:
+                    reason = (f"{who} has {used[who]:g} points up to here, share of the velocity is {share:.1f} – "
+                              f"move or split work")
+                else:
+                    reason = "too much for one sprint"
+                warnings.append(f"{key}: due {target.isoformat()} is after {cap.isoformat()} ({reason})")
+                target = cap
         due[key] = target
     return {"total_points": total, "velocity": velocity, "capacity_ok": capacity_ok, "over_by": over_by,
             "due": {k: v.isoformat() for k, v in due.items()}, "warnings": warnings}

@@ -31,11 +31,12 @@ Write `<work>/draft.md`: stories in the format of `templates/ticket.md`, without
 
 ## 4. Parliament (two other models, anonymous)
 
-Task file: `templates/sprint-critique-task.md`. Get the voters with
+Get the voters with
 `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/providers.py" --list independent` and call at most two of them **in parallel**:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/scripts/providers.py" --target <provider:model> --task <work>/critique-task.md \
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/providers.py" --target <provider:model> \
+  --task "${CLAUDE_PLUGIN_ROOT}/templates/sprint-critique-task.md" \
   --file <work>/briefing.md --file <work>/draft.md --purpose sprint-critique --ticket sprint-<name> --json
 ```
 
@@ -45,7 +46,7 @@ Revise the draft. For every point you reject, write one line why (`<work>/critiq
 
 - Write `<work>/poker-input.md`: reference story (= 1 point) and 3–6 finished stories with their real points from `backlog.json`, then the stories to estimate – **key, title and acceptance criteria only**.
 - Voters: `providers.py --list cheap,independent` (at most 3). One call per voter, all stories at once:
-  `providers.py --target <voter> --task templates/poker-task.md --file <work>/poker-input.md --purpose poker --ticket sprint-<name> --json > <work>/poker-<n>.json`
+  `providers.py --target <voter> --task "${CLAUDE_PLUGIN_ROOT}/templates/poker-task.md" --file <work>/poker-input.md --purpose poker --ticket sprint-<name> --json > <work>/poker-<n>.json`
 - `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/sprint.py" poker <work>/poker-*.json`
   - `consensus` → that value.
   - no consensus → one short reasoning round only for those stories (ask the lowest and highest voter for one sentence each), then decide or leave it to the human.

@@ -211,3 +211,59 @@ def test_overload_warning_names_the_person():
     r = s.plan(_draft(stories=stories), velocity=8)
     w = " ".join(r["warnings"])
     assert "Ana" in w and "share" in w
+
+
+# ---------- review findings ----------
+
+def test_full_share_fits_without_warning():
+    stories = [{"key": f"K-{i}", "title": "x", "points": 1, "assignee": "Ana"} for i in range(4)]  # share 4
+    r = s.plan(_draft(stories=stories), velocity=8)
+    assert r["warnings"] == []
+    assert max(r["due"].values()) == "2026-12-10"
+
+
+def test_capacity_ok_plan_has_no_warnings():
+    stories = [{"key": "N-1", "title": "API", "points": 2, "assignee": "Ana"},
+               {"key": "N-2", "title": "UI", "points": 2, "assignee": "Ana", "depends_on": ["N-1"]},
+               {"key": "N-3", "title": "Docs", "points": 1, "assignee": "Ben", "external": True}]
+    assert s.plan(_draft(stories=stories), velocity=8)["warnings"] == []
+
+
+def test_capping_never_breaks_dependencies():
+    stories = [{"key": "N-1", "title": "a", "points": 8, "assignee": "Ana"},
+               {"key": "N-2", "title": "b", "points": 1, "assignee": "Ben", "depends_on": ["N-1"], "external": True}]
+    r = s.plan(_draft(stories=stories), velocity=8)
+    assert r["due"]["N-2"] > r["due"]["N-1"]
+    assert any("N-2" in w and "N-1" in w for w in r["warnings"])
+
+
+def test_dependency_shift_skips_absent_days():
+    team = [{"name": "Ana", "hours": 15, "absent": ["2026-12-03"]}, {"name": "Ben", "hours": 15}]
+    stories = [{"key": "N-1", "title": "a", "points": 1, "assignee": "Ben"},
+               {"key": "N-2", "title": "b", "points": 1, "assignee": "Ana", "depends_on": ["N-1"]}]
+    r = s.plan(_draft(team=team, stories=stories), velocity=8)
+    assert r["due"]["N-1"] == "2026-12-02"
+    assert r["due"]["N-2"] != "2026-12-03"
+
+
+def test_fully_absent_person_is_warned():
+    team = [{"name": "Ana", "hours": 15, "absent": [f"2026-12-{d:02d}" for d in range(1, 12)] + ["2026-11-30"]}]
+    stories = [{"key": "N-1", "title": "a", "points": 1, "assignee": "Ana"}]
+    assert any("absent" in w for w in s.plan(_draft(team=team, stories=stories), velocity=8)["warnings"])
+
+
+def test_zero_points_counts_as_missing():
+    stories = [{"key": "N-1", "title": "a", "points": 0, "assignee": "Ana"}]
+    r = s.plan(_draft(stories=stories), velocity=8)
+    assert any("no points" in w for w in r["warnings"])
+
+
+def test_parse_nested_and_noisy_json():
+    assert s.parse_estimates('```json\n{"estimates": {"T-1": 3}}\n```') == {"T-1": 3}
+    assert s.parse_estimates('{"T-1": 3} {Notiz}') == {"T-1": 3}
+    assert s.parse_estimates('Note {draft} then {"T-2": 5}') == {"T-2": 5}
+
+
+def test_velocity_last_must_be_positive():
+    with pytest.raises(s.SprintError):
+        s.velocity(BACKLOG["items"], last=0)
