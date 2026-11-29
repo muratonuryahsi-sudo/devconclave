@@ -25,7 +25,7 @@ devconclave takes the useful parts of a team of agents and drops the rest:
 
 - **Right-sized:** a one-line fix gets one agent. A new feature gets a spec, your approval, tests first and an independent review.
 - **A real second opinion:** reviews and critique come from a model of a *different provider* than the one that wrote the code.
-- **Your subscriptions, not an API bill:** it drives the CLIs you already pay for (Claude Code, Gemini/Antigravity, Codex, Copilot).
+- **Your subscriptions first:** it drives the CLIs you already pay for (Claude Code, Antigravity, Codex, Copilot) – and any other model through an OpenAI-compatible API or a CLI template.
 - **Scripts where scripts suffice:** running tests, collecting context and capacity math are code, not prompts.
 
 ## 🧩 Three skills
@@ -132,21 +132,30 @@ A first benchmark against plain Claude Code (same model, n = 1) is in [docs/benc
 
 ## 🚀 Setup
 
-> [!IMPORTANT]
-> All three skills work: `review`, `develop`, `sprint-plan`.
+devconclave works with **any agent that reads `SKILL.md`** and with **any model** – you do not need Claude.
 
-```text
-/plugin install devconclave --marketplace muratonuryahsi-sudo/devconclave
-```
+### 1. Install for your agent
 
-Older Claude Code versions:
+| Your agent | Install | Tested |
+|---|---|---|
+| **Claude Code** | `/plugin install devconclave --marketplace muratonuryahsi-sudo/devconclave` | ✅ |
+| **GitHub Copilot CLI** | `python3 install.py` – then start Copilot with `--add-dir ~/.devconclave` | ✅ |
+| **Antigravity (agy)** | `python3 install.py` | ✅ |
+| **Codex, Cursor, VS Code, OpenCode** | `python3 install.py` (skills go to `~/.agents/skills`) | ⏳ |
+
+`install.py` (clone this repo first) copies the scripts to `~/.devconclave` and the skills – named `devconclave-review`, `devconclave-develop`, `devconclave-sprint-plan` – into every agent folder it finds. `--dry-run` shows what it would do, `--uninstall` removes exactly what it installed. Agents without subagents do the test-writer/implementer steps themselves.
+
+<details><summary>Older Claude Code versions</summary>
 
 ```text
 /plugin marketplace add muratonuryahsi-sudo/devconclave
 /plugin install devconclave
 ```
+</details>
 
-Then copy [`config.example.toml`](config.example.toml) to `.devconclave.toml` in your project and map the tiers to the models you have:
+### 2. Tell it which models you have
+
+Copy [`config.example.toml`](config.example.toml) to `.devconclave.toml` in your project and map the tiers:
 
 ```toml
 blocked = ["data/confidential/**"]   # secrets like .env and keys are always blocked
@@ -154,12 +163,33 @@ blocked = ["data/confidential/**"]   # secrets like .env and keys are always blo
 [tiers]
 strong      = ["claude:opus"]
 cheap       = ["claude:sonnet", "gemini:gemini-3.8-flash-medium"]
-independent = ["gemini:gemini-4-argon-high", "codex:gpt-6.2-sol"]
-
-[budget]
-max_external_calls = 4   # per ticket, then you decide
-timeout_seconds = 180
+independent = ["gemini:gemini-4-hydrogen-high", "copilot:auto"]
 ```
+
+Built in: `claude`, `gemini` (via `agy`), `codex`, `copilot` – they use your **subscriptions**. Anything else you add yourself:
+
+| You have | Provider type | Cost |
+|---|---|---|
+| DeepSeek, Grok (xAI), Mistral, OpenRouter, Groq … | `type = "openai"` (any OpenAI-compatible API) | 💸 **pay per call** with an API key |
+| Ollama or LM Studio on your machine | `type = "openai"`, `base_url = "http://localhost:…"` | free, runs locally |
+| Any other CLI (Qwen Code, OpenCode, …) | `type = "command"` with a `{prompt}` template | depends on the tool |
+
+```toml
+[providers.deepseek]
+type = "openai"
+base_url = "https://api.deepseek.com/v1"
+api_key_env = "DEEPSEEK_API_KEY"     # the key itself stays in your environment, never in the file
+
+[tiers]
+strong = ["deepseek:deepseek-reasoner"]
+cheap = ["deepseek:deepseek-chat"]
+independent = ["deepseek:deepseek-chat"]
+```
+
+> [!WARNING]
+> API providers bill **every call**. devconclave counts calls per ticket (`max_external_calls`) and stops to ask you, and logs token counts to `.devconclave/calls.csv` – check your provider's dashboard anyway.
+
+**Only one provider?** Put it in every tier. `independent` then means the same model with a fresh context that sees nothing but the spec and the diff – weaker than a second provider, still a useful second look.
 
 ### Review a pull request
 
@@ -212,7 +242,8 @@ It builds a self-contained prompt, runs the CLI in an empty temp folder, falls b
 - [x] `develop` – rule-based triage, spec + approval, tests first (own agent), implementer agent, max. 3 fix rounds, independent review
 - [x] `sprint-plan` – draft, critique by two other models, blind poker, capacity check and spread deadlines (`sprint.py`)
 - [x] Real-world test: token use with vs. without devconclave – see [benchmark](docs/benchmark.md)
-- [ ] English design doc, Codex variant via `AGENTS.md`
+- [x] Any agent (`SKILL.md` + `install.py`) and any model (OpenAI-compatible APIs, any CLI)
+- [ ] English design doc
 
 ## 📄 License
 

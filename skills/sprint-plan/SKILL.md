@@ -3,6 +3,8 @@ name: sprint-plan
 description: Plan the next sprint with devconclave - stories with acceptance criteria, critique by models of other providers, blind planning poker, capacity check and deadlines spread over the sprint. Use when the user wants to plan a sprint, write sprint tickets or estimate stories.
 ---
 
+<!-- Works with any agent that reads SKILL.md. install.py replaces ${CLAUDE_PLUGIN_ROOT} with the install folder. -->
+
 # devconclave sprint-plan
 
 Goal: a sprint plan a small team can actually finish – good tickets, honest estimates, deadlines nobody has to wait for. Models discuss, scripts do the maths, **the human decides**.

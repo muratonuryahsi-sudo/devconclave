@@ -3,11 +3,15 @@ name: develop
 description: Implement a ticket, GitHub issue or free prompt with devconclave - effort scaled to the task (small, normal, large), spec and approval before code, tests first, independent review, pull request. Use when the user asks to implement, build or fix a ticket or issue.
 ---
 
+<!-- Works with any agent that reads SKILL.md. install.py replaces ${CLAUDE_PLUGIN_ROOT} with the install folder. -->
+
 # devconclave develop
 
 Goal: as much process as the task needs, not more. Rules and scripts decide the size; humans approve at two points (spec, merge). Hand work to subagents through **files**, not long messages, and keep their answers short.
 
-Scripts: `${CLAUDE_PLUGIN_ROOT}/scripts/`. Templates: `${CLAUDE_PLUGIN_ROOT}/templates/`. Agents: `devconclave:test-writer`, `devconclave:implementer`.
+Scripts: `${CLAUDE_PLUGIN_ROOT}/scripts/`. Templates: `${CLAUDE_PLUGIN_ROOT}/templates/`. Agent briefs: `${CLAUDE_PLUGIN_ROOT}/agents/test-writer.md` and `implementer.md` (in Claude Code available as subagents `devconclave:test-writer` / `devconclave:implementer`).
+
+**Agents without subagents** (Codex, Copilot, Antigravity, Cursor …): wherever this skill says "start the test-writer/implementer", read that brief and do the step yourself, in the same order. For tests first: write the tests before you open the files you are going to change, and commit them before you write code.
 Work folder for this ticket: `.devconclave/<ticket>/` in the repository root (the scripts create `.devconclave/` with its own `.gitignore`, so nothing in it is ever committed).
 
 ## 0. Preconditions
@@ -52,7 +56,7 @@ Write a test (where it makes sense) and the change yourself, run `checks.py test
 4. **Fix loop** while tests fail:
    - `checks.py round <ticket>` – exit 4 means the round limit is reached: **stop**, show the user the rounds, the failing tests and your suspected cause, and let them decide.
    - Write `<work>/bugreport.md` from the template (shortest relevant output only).
-   - Continue the **same** implementer agent (SendMessage) with "Round n: read bugreport.md" – it keeps its context, which is cheaper than a new agent.
+   - Continue the **same** implementer agent (in Claude Code: SendMessage) with "Round n: read bugreport.md" – it keeps its context, which is cheaper than a new agent. If your agent cannot continue a subagent, start it again with spec, plan, tests and `bugreport.md`, or fix it yourself.
 5. **Review** – run the scripts directly (do not invoke another skill):
    ```bash
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/context.py" review --base <base>

@@ -27,6 +27,11 @@ import sys
 import tempfile
 import time
 import tomllib
+import http.client
+import urllib.error
+import urllib.parse
+import urllib.request
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -99,13 +104,61 @@ class Config:
     cli: dict[str, str] = field(default_factory=dict)  # provider -> path override
     tests: str | None = None  # shell command that runs the project's tests
     max_rounds: int = 3       # code <-> failing tests loops per ticket
+    custom: dict[str, dict] = field(default_factory=dict)  # [providers.<name>] from the config
 
 
-def parse_target(spec: str) -> Target:
+def parse_target(spec: str, custom=()) -> Target:
+    known = list(PROVIDERS) + list(custom)
     provider, sep, model = spec.partition(":")
-    if not sep or not model or provider not in PROVIDERS:
-        raise ConfigError(f"invalid target '{spec}', expected <{'|'.join(PROVIDERS)}>:<model>")
+    if not sep or not model or provider not in known:
+        raise ConfigError(f"invalid target '{spec}', expected <{'|'.join(known)}>:<model> "
+                          f"(own providers go into [providers.<name>])")
     return Target(provider, model)
+
+
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+
+
+def _safe_base_url(url) -> bool:
+    """https to any host, plain http only to this machine; never credentials in the URL."""
+    if not isinstance(url, str):
+        return False
+    try:
+        u = urllib.parse.urlparse(url)
+        host = u.hostname
+    except ValueError:
+        return False
+    if u.username or u.password or not host:
+        return False
+    return u.scheme == "https" or (u.scheme == "http" and host in LOCAL_HOSTS)
+
+
+def _custom_providers(raw) -> dict[str, dict]:
+    """[providers.<name>]: type = "openai" (any OpenAI-compatible HTTP API) or "command" (any CLI)."""
+    if not isinstance(raw, dict):
+        raise ConfigError("[providers] must contain tables like [providers.deepseek]")
+    out = {}
+    for name, spec in raw.items():
+        if name in PROVIDERS or not isinstance(spec, dict):
+            raise ConfigError(f"[providers.{name}]: name is built in or not a table")
+        kind = spec.get("type")
+        if "api_key" in spec:
+            raise ConfigError(f"[providers.{name}]: never put keys in the config, use api_key_env = \"VAR\"")
+        if kind == "openai":
+            if not _safe_base_url(spec.get("base_url")):
+                raise ConfigError(f"[providers.{name}]: base_url must be https:// (plain http only for localhost)")
+            env = spec.get("api_key_env")
+            if env is not None and not isinstance(env, str):
+                raise ConfigError(f"[providers.{name}]: api_key_env must be the name of an environment variable")
+        elif kind == "command":
+            cmd = spec.get("command")
+            if not (isinstance(cmd, list) and cmd and all(isinstance(c, str) for c in cmd)
+                    and any("{prompt}" in c or "{prompt_file}" in c for c in cmd)):
+                raise ConfigError(f"[providers.{name}]: command must be a list containing {{prompt}} or {{prompt_file}}")
+        else:
+            raise ConfigError(f"[providers.{name}]: type must be \"openai\" or \"command\"")
+        out[name] = dict(spec)
+    return out
 
 
 def load_config(path: Path) -> Config:
@@ -122,7 +175,9 @@ def load_config(path: Path) -> Config:
     unknown = set(tiers_raw) - set(TIERS)
     if unknown:
         raise ConfigError(f"unknown tier(s): {', '.join(sorted(unknown))}")
-    tiers = {name: [parse_target(s) for s in specs] for name, specs in tiers_raw.items()}
+    raw_providers = data.get("providers")
+    custom = _custom_providers({} if raw_providers is None else raw_providers)
+    tiers = {name: [parse_target(s, custom) for s in specs] for name, specs in tiers_raw.items()}
     budget = data.get("budget") or {}
     try:
         max_calls = int(budget.get("max_external_calls", DEFAULT_MAX_CALLS))
@@ -140,7 +195,7 @@ def load_config(path: Path) -> Config:
         raise ConfigError(f"[cli] must map providers ({', '.join(PROVIDERS)}) to executable paths")
     return Config(tiers=tiers, blocked=DEFAULT_BLOCKED + blocked,
                   max_external_calls=max_calls, timeout_seconds=timeout, cli=dict(cli),
-                  tests=tests, max_rounds=max_rounds)
+                  tests=tests, max_rounds=max_rounds, custom=custom)
 
 
 def _version_key(path: Path) -> tuple[int, ...]:
@@ -280,7 +335,8 @@ def _log(root: Path, row: list) -> None:
     with log.open("a", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         if new:
-            w.writerow(["time", "tier", "target", "purpose", "ticket", "seconds", "status", "prompt_bytes"])
+            w.writerow(["time", "tier", "target", "purpose", "ticket", "seconds", "status", "prompt_bytes",
+                        "tokens_in", "tokens_out"])
         w.writerow(row)
 
 
@@ -297,11 +353,99 @@ def _default_runner(cmd, **kwargs):
     return subprocess.run(cmd, **kwargs)
 
 
+def _now() -> str:
+    return _dt.datetime.now().isoformat(timespec="seconds")
+
+
+def _not_ready(target: Target, config: Config) -> str | None:
+    spec = config.custom.get(target.provider)
+    if spec and spec["type"] == "openai":
+        env = spec.get("api_key_env")
+        return f"missing environment variable {env}" if env and not os.environ.get(env) else None
+    found = _command_exe(spec["command"][0]) if spec else find_cli(target.provider, config.cli)
+    return None if found else "cli not installed"
+
+
+def _command_exe(exe: str) -> str | None:
+    """Absolute path of a [providers.x] command – it runs in an empty temp folder later."""
+    found = shutil.which(exe)
+    if found:
+        return found
+    local = Path(exe).expanduser()
+    return str(local.resolve()) if local.is_file() else None
+
+
+PLACEHOLDER = re.compile(r"\{(prompt|prompt_file|model)\}")
+
+
+def _call_cli(target: Target, prompt: str, config: Config, runner):
+    """Built-in CLIs and [providers.x] type = "command"; always run in an empty temp folder."""
+    spec = config.custom.get(target.provider)
+    try:
+        with tempfile.TemporaryDirectory(prefix="devconclave-") as empty:
+            if spec:
+                prompt_file = Path(empty) / "prompt.md"
+                prompt_file.write_text(prompt, encoding="utf-8")
+                values = {"prompt": prompt, "prompt_file": str(prompt_file), "model": target.model}
+                # one pass: text inserted for {prompt} is never searched for placeholders again
+                cmd = [PLACEHOLDER.sub(lambda m: values[m.group(1)], c) for c in spec["command"]]
+                cmd[0] = _command_exe(spec["command"][0]) or cmd[0]
+            else:
+                cmd = build_command(target, prompt)
+                cmd[0] = find_cli(target.provider, config.cli)
+            proc = runner(cmd, cwd=empty, capture_output=True, text=True,
+                          timeout=config.timeout_seconds, stdin=subprocess.DEVNULL)
+        if proc.returncode != 0:
+            return f"exit {proc.returncode}: {' '.join((proc.stderr or '').split())[:200]}", "", None, None
+        if not (proc.stdout or "").strip():
+            return "empty output", "", None, None
+        return "ok", proc.stdout.strip(), None, None
+    except subprocess.TimeoutExpired:
+        return f"timeout after {config.timeout_seconds}s", "", None, None
+    except FileNotFoundError:
+        return "cli not installed", "", None, None
+    except OSError as e:
+        return f"os error: {e}", "", None, None
+
+
+def _call_http(target: Target, prompt: str, config: Config):
+    """[providers.x] type = "openai": POST <base_url>/chat/completions (DeepSeek, xAI, OpenRouter, Ollama …)."""
+    spec = config.custom[target.provider]
+    headers = {"Content-Type": "application/json"}
+    if spec.get("api_key_env"):
+        headers["Authorization"] = f"Bearer {os.environ[spec['api_key_env']]}"
+    body = json.dumps({"model": target.model, "messages": [{"role": "user", "content": prompt}]}).encode()
+    req = urllib.request.Request(spec["base_url"].rstrip("/") + "/chat/completions", data=body,
+                                 headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=config.timeout_seconds) as resp:
+            data = json.loads(resp.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        return f"http {e.code}: {e.reason}", "", None, None
+    except http.client.HTTPException as e:
+        return f"broken answer: {type(e).__name__}", "", None, None
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        return f"unreachable: {getattr(e, 'reason', e)}", "", None, None
+    except ValueError:
+        return "invalid JSON answer", "", None, None
+    try:
+        content = data["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError):
+        return "unexpected answer format", "", None, None
+    if not isinstance(content, str):
+        return "unexpected answer format (content is not text)", "", None, None
+    text = content.strip()
+    usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    if not text:
+        return "empty output", "", usage.get("prompt_tokens"), usage.get("completion_tokens")
+    return "ok", text, usage.get("prompt_tokens"), usage.get("completion_tokens")
+
+
 def call(tier: str, task: str, files: list[Path], config: Config, root: Path, *,
          runner=None, ticket: str | None = None, purpose: str = "", target: str | None = None) -> Result:
     """Ask the first working model of a tier, or exactly one `target` (no fallback)."""
     if target:
-        targets, tier = [parse_target(target)], "target"
+        targets, tier = [parse_target(target, config.custom)], "target"
     elif tier not in config.tiers or not config.tiers[tier]:
         raise ConfigError(f"tier '{tier}' is not configured")
     else:
@@ -311,37 +455,22 @@ def call(tier: str, task: str, files: list[Path], config: Config, root: Path, *,
     size = len(prompt.encode("utf-8"))
     errors = []
     for target in targets:
-        cmd = build_command(target, prompt)
         start = time.monotonic()
-        status = "ok"
-        exe = find_cli(target.provider, config.cli)
-        if exe is None:  # not installed: skip without using budget
-            status = "cli not installed"
-            _log(root, [_dt.datetime.now().isoformat(timespec="seconds"), tier, str(target), purpose,
-                        ticket or "", 0, status, size])
-            errors.append(f"{target}: {status}")
+        problem = _not_ready(target, config)
+        if problem:  # not installed / no key: skip without using budget
+            _log(root, [_now(), tier, str(target), purpose, ticket or "", 0, problem, size, "", ""])
+            errors.append(f"{target}: {problem}")
             continue
-        cmd[0] = exe
         _take_budget(root, ticket, config.max_external_calls)
-        try:
-            with tempfile.TemporaryDirectory(prefix="devconclave-") as empty:
-                proc = runner(cmd, cwd=empty, capture_output=True,
-                              text=True, timeout=config.timeout_seconds, stdin=subprocess.DEVNULL)
-            if proc.returncode != 0:
-                status = f"exit {proc.returncode}: {' '.join((proc.stderr or '').split())[:200]}"
-            elif not (proc.stdout or "").strip():
-                status = "empty output"
-        except subprocess.TimeoutExpired:
-            status = f"timeout after {config.timeout_seconds}s"
-        except FileNotFoundError:
-            status = "cli not installed"
-        except OSError as e:
-            status = f"os error: {e}"
+        if config.custom.get(target.provider, {}).get("type") == "openai":
+            status, text, tok_in, tok_out = _call_http(target, prompt, config)
+        else:
+            status, text, tok_in, tok_out = _call_cli(target, prompt, config, runner)
         seconds = round(time.monotonic() - start, 1)
-        _log(root, [_dt.datetime.now().isoformat(timespec="seconds"), tier, str(target), purpose,
-                    ticket or "", seconds, status, size])
+        _log(root, [_now(), tier, str(target), purpose, ticket or "", seconds, status, size,
+                    tok_in if tok_in is not None else "", tok_out if tok_out is not None else ""])
         if status == "ok":
-            return Result(proc.stdout.strip(), target, seconds)
+            return Result(text, target, seconds)
         errors.append(f"{target}: {status}")
     raise AllProvidersFailed("all providers failed:\n  " + "\n  ".join(errors))
 
