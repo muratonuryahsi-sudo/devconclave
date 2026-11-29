@@ -302,14 +302,19 @@ def _default_runner(cmd, **kwargs):
 
 
 def call(tier: str, task: str, files: list[Path], config: Config, root: Path, *,
-         runner=None, ticket: str | None = None, purpose: str = "") -> Result:
-    if tier not in config.tiers or not config.tiers[tier]:
+         runner=None, ticket: str | None = None, purpose: str = "", target: str | None = None) -> Result:
+    """Ask the first working model of a tier, or exactly one `target` (no fallback)."""
+    if target:
+        targets, tier = [parse_target(target)], "target"
+    elif tier not in config.tiers or not config.tiers[tier]:
         raise ConfigError(f"tier '{tier}' is not configured")
+    else:
+        targets = config.tiers[tier]
     runner = runner or _default_runner
     prompt = build_prompt(task, files, root, config.blocked)
     size = len(prompt.encode("utf-8"))
     errors = []
-    for target in config.tiers[tier]:
+    for target in targets:
         cmd = build_command(target, prompt)
         start = time.monotonic()
         status = "ok"
@@ -349,8 +354,11 @@ def call(tier: str, task: str, files: list[Path], config: Config, root: Path, *,
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Ask a model of a given tier (devconclave).")
-    ap.add_argument("--tier", required=True, choices=TIERS)
-    ap.add_argument("--task", required=True, type=Path, help="file with the task text")
+    mode = ap.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--tier", choices=TIERS)
+    mode.add_argument("--target", help="exactly this <provider>:<model>, no fallback (e.g. one poker voter)")
+    mode.add_argument("--list", metavar="TIERS", help="print the targets of comma-separated tiers and exit")
+    ap.add_argument("--task", type=Path, help="file with the task text")
     ap.add_argument("--file", action="append", default=[], type=Path, help="file to include (repeatable)")
     ap.add_argument("--root", type=Path, default=Path.cwd(), help="project root (default: cwd)")
     ap.add_argument("--config", type=Path, help=f"config file (default: <root>/{CONFIG_NAME})")
@@ -360,12 +368,20 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     try:
         cfg = load_config(a.config or a.root / CONFIG_NAME)
+        if a.list:
+            seen = []
+            for name in a.list.split(","):
+                seen += [str(t) for t in cfg.tiers.get(name.strip(), []) if str(t) not in seen]
+            print("\n".join(seen))
+            return 0
+        if a.task is None:
+            ap.error("--task is required with --tier or --target")
         try:
             task = a.task.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as e:
             raise InputError(f"cannot read task file {a.task}: {e}") from e
         res = call(a.tier, task, a.file, cfg, a.root,
-                   runner=_default_runner, ticket=a.ticket, purpose=a.purpose)
+                   runner=_default_runner, ticket=a.ticket, purpose=a.purpose, target=a.target)
     except ConfigError as e:
         print(f"config error: {e}", file=sys.stderr)
         return 5

@@ -17,7 +17,7 @@ independent = ["gemini:gemini-4-hydrogen-high", "copilot:auto"]   # fast models:
 
 [budget]
 max_rounds = 3
-max_external_calls = 4   # per ticket, then ask the human
+max_external_calls = 6   # per ticket or sprint (sprint-plan uses 5), then ask the human
 timeout_seconds = 180    # per external call
 
 # Optional: paths to CLIs that are not on PATH. The Copilot CLI of the GitHub
