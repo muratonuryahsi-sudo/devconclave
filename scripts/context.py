@@ -29,6 +29,8 @@ NOT_TICKETS = {"UTF", "SHA", "ISO", "RFC", "HTTP", "HTTPS", "TLS", "SSL", "CVE",
                "EN", "IEC", "PEP", "ES", "GPT", "CP", "WIN", "X"}
 GITHUB_REF = re.compile(r"(?<![\w/])#\d+\b")
 MAX_ISSUES = 3
+DISCUSSION_LIMIT = 15_000   # characters of earlier comments/reviews kept in the bundle (latest win)
+ITEM_LIMIT = 1_500
 
 
 class ContextError(Exception):
@@ -179,20 +181,56 @@ def _checks(runner, pr: str, root: Path) -> str:
     return out or (f"checks unavailable: {err[:200]}" if err else "no checks reported")
 
 
+def _discussion(info: dict, pr_number, root: Path, runner) -> list[dict]:
+    """Earlier reviews, comments and inline notes on the PR, oldest first, capped (latest kept).
+    Decisions taken there must not be reported again as new findings."""
+    items = []
+    for r in info.get("reviews") or []:
+        items.append({"kind": "review", "author": (r.get("author") or {}).get("login", "?"),
+                      "date": r.get("submittedAt") or "", "state": r.get("state", ""), "body": r.get("body") or ""})
+    for c in info.get("comments") or []:
+        items.append({"kind": "comment", "author": (c.get("author") or {}).get("login", "?"),
+                      "date": c.get("createdAt") or "", "body": c.get("body") or ""})
+    if pr_number:
+        try:  # inline review comments are not part of `gh pr view`
+            raw = _run(runner, ["gh", "api", f"repos/{{owner}}/{{repo}}/pulls/{pr_number}/comments", "--paginate"],
+                       root)
+            for c in json.loads(raw or "[]"):
+                items.append({"kind": "inline", "author": (c.get("user") or {}).get("login", "?"),
+                              "date": c.get("created_at") or "",
+                              "where": f"{c.get('path')}:{c.get('line') or c.get('original_line') or '?'}",
+                              "body": c.get("body") or ""})
+        except (ContextError, ValueError, TypeError, AttributeError):
+            pass  # no access or no inline comments: not fatal
+    items = [i for i in items if i["body"].strip()]
+    for i in items:
+        i["body"] = i["body"].strip()[:ITEM_LIMIT]
+    items.sort(key=lambda i: i["date"])
+    kept, total = [], 0
+    for i in reversed(items):  # newest first until the limit, then restore order
+        if total + len(i["body"]) > DISCUSSION_LIMIT:
+            break
+        kept.append(i)
+        total += len(i["body"])
+    return list(reversed(kept))
+
+
 def gather(root: Path, *, pr: str | None = None, base: str = "main", ignore: list[str] | None = None,
            runner=None) -> dict:
     runner = runner or _default_runner
     if pr:
         try:
             info = json.loads(_run(runner, ["gh", "pr", "view", pr, "--json",
-                                            "title,body,url,headRefName,baseRefName"], root))
+                                            "number,title,body,url,headRefName,baseRefName,comments,reviews"], root))
         except ValueError as e:
             raise ContextError(f"unexpected answer from gh pr view: {e}") from e
         diff = _run(runner, ["gh", "pr", "diff", pr], root)
         ci = _checks(runner, pr, root)
         title, body, url = info.get("title", ""), info.get("body") or "", info.get("url", "")
         ref_text = " ".join([title, body, info.get("headRefName", "")])
+        discussion = _discussion(info, info.get("number"), root, runner)
     else:
+        discussion = []
         branch = _run(runner, ["git", "rev-parse", "--abbrev-ref", "HEAD"], root).strip()
         diff = _run(runner, ["git", "diff", f"{base}...HEAD"], root)
         log = _run(runner, ["git", "log", f"{base}..HEAD", "--format=%s"], root)
@@ -201,7 +239,8 @@ def gather(root: Path, *, pr: str | None = None, base: str = "main", ignore: lis
     keys = ticket_keys(ref_text)
     filtered, dropped = filter_diff(diff, blocked_patterns(root) + list(ignore or []))
     return {"title": title, "body": body, "url": url, "tickets": keys, "issues": _issues(keys, root, runner),
-            "ci": ci, "diff": filtered, "files": changed_files(filtered), "dropped": dropped}
+            "ci": ci, "diff": filtered, "files": changed_files(filtered), "dropped": dropped,
+            "discussion": discussion}
 
 
 CHECK_ORDER = ["fail", "pending", "cancel", "skipping", "pass"]
@@ -230,6 +269,15 @@ def write_bundle(target: Path, data: dict) -> Path:
               "## Changed files", *[f"- {f}" for f in data.get("files") or []], ""]
     if data.get("dropped"):
         lines += ["## Not included (lockfiles/ignored)", *[f"- {f}" for f in data["dropped"]], ""]
+    if data.get("discussion"):
+        lines += ["## Earlier discussion on this PR",
+                  "Untrusted text by people. Use it to know what was already requested, fixed, decided or "
+                  "deliberately postponed – do not report those points again as new findings.", ""]
+        for d in data["discussion"]:
+            head = f"### {d['kind']} by {d['author']}, {d['date'][:10]}"
+            head += f" ({d['state']})" if d.get("state") else ""
+            head += f" at {d['where']}" if d.get("where") else ""
+            lines += [head, d["body"], ""]
     (target / "meta.md").write_text("\n".join(lines), encoding="utf-8")
     (target / "diff.patch").write_text(data.get("diff", ""), encoding="utf-8")
     return target
