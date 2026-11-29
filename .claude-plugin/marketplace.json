@@ -1,0 +1,11 @@
+{
+  "name": "devconclave",
+  "owner": { "name": "muratonuryahsi-sudo" },
+  "plugins": [
+    {
+      "name": "devconclave",
+      "source": "./",
+      "description": "Multi-model agent workflows: review, develop, sprint planning."
+    }
+  ]
+}
