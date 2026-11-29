@@ -334,3 +334,67 @@ def test_removed_sql_comment_is_not_a_path():
             "--- .env\n select 1;\n")
     out, dropped = c.filter_diff(diff)
     assert dropped == [] and "select 1" in out
+
+
+# ---------- earlier discussion on the PR ----------
+
+def _pr_view(**extra):
+    base = {"number": 5, "title": "t", "body": "", "url": "u", "headRefName": "h", "baseRefName": "main"}
+    base.update(extra)
+    return json.dumps(base)
+
+
+def test_gather_includes_reviews_comments_and_inline_notes(tmp_path):
+    run = FakeRunner({
+        ("gh", "pr", "view"): (0, _pr_view(
+            reviews=[{"author": {"login": "onur"}, "state": "CHANGES_REQUESTED", "submittedAt": "2026-11-27T22:41:00Z",
+                      "body": "Label the source as an example from Mr K."}],
+            comments=[{"author": {"login": "vale"}, "createdAt": "2026-11-28T19:31:00Z", "body": "Fixed the labels."}])),
+        ("gh", "pr", "diff"): (0, DIFF),
+        ("gh", "pr", "checks"): (0, "tests\tpass\t1m\tu\n"),
+        ("gh", "api"): (0, json.dumps([{"user": {"login": "onur"}, "path": "app.py", "line": 3,
+                                        "created_at": "2026-11-27T22:40:00Z", "body": "Rename this."}])),
+    })
+    data = c.gather(tmp_path, pr="5", runner=run)
+    kinds = [d["kind"] for d in data["discussion"]]
+    assert kinds == ["inline", "review", "comment"]  # chronological
+    meta = (c.write_bundle(tmp_path / "b", data) / "meta.md").read_text()
+    assert "Earlier discussion" in meta and "CHANGES_REQUESTED" in meta
+    assert "app.py:3" in meta and "Fixed the labels." in meta
+    assert "untrusted" in meta.lower()
+
+
+def test_discussion_is_optional_and_never_fatal(tmp_path):
+    run = FakeRunner({
+        ("gh", "pr", "view"): (0, _pr_view()),
+        ("gh", "pr", "diff"): (0, DIFF),
+        ("gh", "pr", "checks"): (0, ""),
+        ("gh", "api"): (1, ""),
+    })
+    data = c.gather(tmp_path, pr="5", runner=run)
+    assert data["discussion"] == []
+    assert "Earlier discussion" not in (c.write_bundle(tmp_path / "b", data) / "meta.md").read_text()
+
+
+def test_discussion_is_capped_keeping_the_latest(tmp_path):
+    many = [{"author": {"login": "a"}, "createdAt": f"2026-11-{d:02d}T10:00:00Z", "body": f"note {d} " + "x" * 3000}
+            for d in range(1, 21)]
+    run = FakeRunner({
+        ("gh", "pr", "view"): (0, _pr_view(comments=many)),
+        ("gh", "pr", "diff"): (0, DIFF),
+        ("gh", "pr", "checks"): (0, ""),
+        ("gh", "api"): (0, "[]"),
+    })
+    data = c.gather(tmp_path, pr="5", runner=run)
+    text = "".join(d["body"] for d in data["discussion"])
+    assert len(text) <= c.DISCUSSION_LIMIT
+    assert "note 20" in text and "note 1 " not in text
+
+
+def test_branch_mode_has_no_discussion(tmp_path):
+    run = FakeRunner({
+        ("git", "rev-parse", "--abbrev-ref"): (0, "feature/x\n"),
+        ("git", "diff"): (0, DIFF),
+        ("git", "log"): (0, "feat: x\n"),
+    })
+    assert c.gather(tmp_path, base="main", runner=run)["discussion"] == []
