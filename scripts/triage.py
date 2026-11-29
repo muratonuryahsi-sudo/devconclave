@@ -15,7 +15,7 @@ from pathlib import Path
 FLAGS = {
     "migration": r"\bmigration|\bmigrat|alembic|schema.?(change|änderung)|datenbank-?schema|neue tabelle|"
                  r"new table|alter table",
-    "security": r"upload|login|passw|\bauth|token|secret|geheim|permission|berechtigung|\brole\b|\brolle\b|"
+    "security": r"upload|login|passw|\bo?auth(entic\w*|ori[sz]\w*|n)?\b|autori[sz]\w*|token|secret|geheim|permission|berechtigung|\brole\b|\brolle\b|"
                 r"session|cookie|csrf|encrypt|verschlüssel|payment|\bllm\b|\bprompt",
     "new_interface": r"\bnew (rest |http )?(endpoint|route|api)|\bneue[nrs]? (rest-?)?(api|route|schnittstelle|"
                      r"endpunkt)|\bendpoint\b|\bapi-route|\bwebhook",

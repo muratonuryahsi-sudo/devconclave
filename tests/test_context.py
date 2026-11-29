@@ -320,3 +320,10 @@ def test_basename_match_only_for_lockfiles():
 ])
 def test_ci_summary(text, expected):
     assert c.ci_summary(text) == expected
+
+
+def test_removed_sql_comment_is_not_a_path():
+    diff = ("diff --git a/db.sql b/db.sql\n--- a/db.sql\n+++ b/db.sql\n@@ -1,2 +1 @@\n"
+            "--- .env\n select 1;\n")
+    out, dropped = c.filter_diff(diff)
+    assert dropped == [] and "select 1" in out

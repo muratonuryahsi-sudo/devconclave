@@ -134,8 +134,8 @@ def load_config(path: Path) -> Config:
     if max_calls < 0 or timeout <= 0 or max_rounds < 1:
         raise ConfigError("[budget] needs max_external_calls >= 0, timeout_seconds > 0, max_rounds >= 1")
     tests = data.get("tests")
-    if tests is not None and not isinstance(tests, str):
-        raise ConfigError("tests must be a shell command string")
+    if tests is not None and (not isinstance(tests, str) or not tests.strip()):
+        raise ConfigError("tests must be a non-empty shell command string")
     cli = data.get("cli") or {}
     if not isinstance(cli, dict) or not all(k in PROVIDERS and isinstance(v, str) for k, v in cli.items()):
         raise ConfigError(f"[cli] must map providers ({', '.join(PROVIDERS)}) to executable paths")

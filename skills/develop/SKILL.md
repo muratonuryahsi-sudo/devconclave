@@ -36,7 +36,9 @@ Write a test (where it makes sense) and the change yourself, run `checks.py test
 
 ## 4. Normal and large – up to approval
 
-1. **Spec** (only if `spec` is in the steps): write `<work>/spec.md` from `templates/spec.md`. Short. Acceptance criteria must be testable.
+1. **Spec:** `<work>/spec.md` must always exist – the agents read it.
+   - `spec` in the steps: write it from `templates/spec.md`. Short. Acceptance criteria must be testable.
+   - `spec` not in the steps (the ticket already has criteria): copy goal and acceptance criteria from `ticket.md` into `spec.md` and add only the `Interface` section. Do not invent new requirements.
 2. **Architecture** (large only): `<work>/plan.md` – data model, interfaces, error handling, security, files to touch. If it is a real decision with alternatives, propose an ADR in the project's format.
 3. **Critique** (large only, one external call):
    `providers.py --tier independent --task <task> --file <work>/spec.md [--file <work>/plan.md] --ticket <ticket> --purpose spec-critique` with the task "Find gaps, contradictions and untestable criteria in this spec/plan. At most 7 points." Work in what is right; note what you rejected and why.
@@ -61,7 +63,9 @@ Write a test (where it makes sense) and the change yourself, run `checks.py test
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/providers.py" --tier independent --task <bundle>/task.md \
      --file <bundle>/meta.md --file <bundle>/diff.patch --purpose review --ticket <ticket> --json
    ```
-   Meanwhile review the diff yourself. Check every external finding against the code, drop wrong ones. Important findings → fix them via the implementer as one more round (`checks.py round`). Nits → list them for the user. Exit 2 (all providers failed) → say so in the report, do not skip silently.
+   Meanwhile review the diff yourself. Check every external finding against the code, drop wrong ones. Exit 2 (all providers failed) → say so in the report, do not skip silently.
+   - Important findings → one more round: `checks.py round <ticket>` first (exit 4 → stop and hand over as in step 4), then the implementer fixes them, then `checks.py tests` again. Never commit with failing tests.
+   - Nits → list them for the user.
 6. **Commit and pull request** in the project's style. Never merge – that is the second human approval.
 
 ## 6. Report

@@ -18,6 +18,13 @@ from providers import CONFIG_NAME, ConfigError, load_config, ticket_dir
 TEST_TIMEOUT = 1800
 
 
+def _positive(value: str) -> int:
+    n = int(value)
+    if n < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return n
+
+
 class ChecksError(Exception):
     pass
 
@@ -54,7 +61,10 @@ def next_round(root: Path, ticket: str) -> int:
         state = ticket_dir(root, ticket) / "rounds.json"
     except ConfigError as e:
         raise ChecksError(str(e)) from e
-    used = json.loads(state.read_text(encoding="utf-8"))["rounds"] if state.exists() else 0
+    try:
+        used = int(json.loads(state.read_text(encoding="utf-8"))["rounds"]) if state.exists() else 0
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise ChecksError(f"rounds file {state} is corrupt ({e}), check or delete it") from e
     if used >= cfg.max_rounds:
         raise RoundsExceeded(f"ticket {ticket}: {used}/{cfg.max_rounds} fix rounds used, hand over to the human")
     state.parent.mkdir(parents=True, exist_ok=True)
@@ -67,7 +77,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     t = sub.add_parser("tests")
     t.add_argument("--root", type=Path, default=Path.cwd())
-    t.add_argument("--tail", type=int, default=60)
+    t.add_argument("--tail", type=_positive, default=60)
     r = sub.add_parser("round")
     r.add_argument("ticket")
     r.add_argument("--root", type=Path, default=Path.cwd())
