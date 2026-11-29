@@ -191,6 +191,15 @@ independent = ["deepseek:deepseek-chat"]
 
 **Only one provider?** Put it in every tier. `independent` then means the same model with a fresh context that sees nothing but the spec and the diff – weaker than a second provider, still a useful second look.
 
+### Tips for smooth use
+
+- **Give your agent ticket access.** With a Jira or GitHub issue tool, `review` checks the ticket's acceptance criteria and its comments; without it, the report says it reviewed without ticket criteria.
+- **Earlier PR discussion is included.** Reviews, comments and inline notes already on the PR go into the bundle, so points that were decided or postponed are not reported again.
+- **Pick the session model by size.** Your agent's own model does the main review. For PRs up to a few hundred lines a mid-size model (e.g. Claude Sonnet) is usually enough; a 250-line PR with Claude Opus cost about $1.40 at list price.
+- **Respect your project's data rules.** Only list providers in `independent` that may see your code. Real customer data belongs in `blocked`.
+- **Keep the config private if it is personal:** add `.devconclave.toml` to `.git/info/exclude` instead of committing it.
+- **Copilot CLI:** start it with `--add-dir ~/.devconclave`, otherwise it cannot run the scripts.
+
 ### Review a pull request
 
 ```text

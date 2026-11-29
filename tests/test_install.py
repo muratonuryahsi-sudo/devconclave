@@ -65,3 +65,9 @@ def test_dry_run_changes_nothing(tmp_path, capsys):
 def test_unknown_target(tmp_path):
     with pytest.raises(install.InstallError):
         install.install(home=tmp_path, targets="emacs")
+
+
+def test_copilot_hint(tmp_path, capsys):
+    (tmp_path / ".copilot").mkdir()
+    install.install(home=tmp_path, targets="auto")
+    assert "--add-dir ~/.devconclave" in capsys.readouterr().out
