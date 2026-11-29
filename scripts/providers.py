@@ -27,7 +27,9 @@ import sys
 import tempfile
 import time
 import tomllib
+import http.client
 import urllib.error
+import urllib.parse
 import urllib.request
 import os
 from dataclasses import dataclass, field
@@ -114,7 +116,21 @@ def parse_target(spec: str, custom=()) -> Target:
     return Target(provider, model)
 
 
-LOCAL_HOSTS = ("localhost", "127.0.0.1", "[::1]")
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
+
+
+def _safe_base_url(url) -> bool:
+    """https to any host, plain http only to this machine; never credentials in the URL."""
+    if not isinstance(url, str):
+        return False
+    try:
+        u = urllib.parse.urlparse(url)
+        host = u.hostname
+    except ValueError:
+        return False
+    if u.username or u.password or not host:
+        return False
+    return u.scheme == "https" or (u.scheme == "http" and host in LOCAL_HOSTS)
 
 
 def _custom_providers(raw) -> dict[str, dict]:
@@ -129,9 +145,7 @@ def _custom_providers(raw) -> dict[str, dict]:
         if "api_key" in spec:
             raise ConfigError(f"[providers.{name}]: never put keys in the config, use api_key_env = \"VAR\"")
         if kind == "openai":
-            url = spec.get("base_url")
-            if not isinstance(url, str) or not (url.startswith("https://") or any(
-                    url.startswith(f"http://{h}") for h in LOCAL_HOSTS)):
+            if not _safe_base_url(spec.get("base_url")):
                 raise ConfigError(f"[providers.{name}]: base_url must be https:// (plain http only for localhost)")
             env = spec.get("api_key_env")
             if env is not None and not isinstance(env, str):
@@ -161,7 +175,8 @@ def load_config(path: Path) -> Config:
     unknown = set(tiers_raw) - set(TIERS)
     if unknown:
         raise ConfigError(f"unknown tier(s): {', '.join(sorted(unknown))}")
-    custom = _custom_providers(data.get("providers") or {})
+    raw_providers = data.get("providers")
+    custom = _custom_providers({} if raw_providers is None else raw_providers)
     tiers = {name: [parse_target(s, custom) for s in specs] for name, specs in tiers_raw.items()}
     budget = data.get("budget") or {}
     try:
@@ -347,10 +362,20 @@ def _not_ready(target: Target, config: Config) -> str | None:
     if spec and spec["type"] == "openai":
         env = spec.get("api_key_env")
         return f"missing environment variable {env}" if env and not os.environ.get(env) else None
-    exe = spec["command"][0] if spec else None
-    found = (shutil.which(exe) or (exe if exe and Path(exe).expanduser().is_file() else None)) if spec \
-        else find_cli(target.provider, config.cli)
+    found = _command_exe(spec["command"][0]) if spec else find_cli(target.provider, config.cli)
     return None if found else "cli not installed"
+
+
+def _command_exe(exe: str) -> str | None:
+    """Absolute path of a [providers.x] command – it runs in an empty temp folder later."""
+    found = shutil.which(exe)
+    if found:
+        return found
+    local = Path(exe).expanduser()
+    return str(local.resolve()) if local.is_file() else None
+
+
+PLACEHOLDER = re.compile(r"\{(prompt|prompt_file|model)\}")
 
 
 def _call_cli(target: Target, prompt: str, config: Config, runner):
@@ -361,9 +386,10 @@ def _call_cli(target: Target, prompt: str, config: Config, runner):
             if spec:
                 prompt_file = Path(empty) / "prompt.md"
                 prompt_file.write_text(prompt, encoding="utf-8")
-                cmd = [c.replace("{prompt_file}", str(prompt_file)).replace("{prompt}", prompt)
-                        .replace("{model}", target.model) for c in spec["command"]]
-                cmd[0] = shutil.which(cmd[0]) or str(Path(cmd[0]).expanduser())
+                values = {"prompt": prompt, "prompt_file": str(prompt_file), "model": target.model}
+                # one pass: text inserted for {prompt} is never searched for placeholders again
+                cmd = [PLACEHOLDER.sub(lambda m: values[m.group(1)], c) for c in spec["command"]]
+                cmd[0] = _command_exe(spec["command"][0]) or cmd[0]
             else:
                 cmd = build_command(target, prompt)
                 cmd[0] = find_cli(target.provider, config.cli)
@@ -396,15 +422,20 @@ def _call_http(target: Target, prompt: str, config: Config):
             data = json.loads(resp.read().decode("utf-8", "replace"))
     except urllib.error.HTTPError as e:
         return f"http {e.code}: {e.reason}", "", None, None
+    except http.client.HTTPException as e:
+        return f"broken answer: {type(e).__name__}", "", None, None
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         return f"unreachable: {getattr(e, 'reason', e)}", "", None, None
     except ValueError:
         return "invalid JSON answer", "", None, None
     try:
-        text = (data["choices"][0]["message"]["content"] or "").strip()
+        content = data["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError):
         return "unexpected answer format", "", None, None
-    usage = data.get("usage") or {}
+    if not isinstance(content, str):
+        return "unexpected answer format (content is not text)", "", None, None
+    text = content.strip()
+    usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
     if not text:
         return "empty output", "", usage.get("prompt_tokens"), usage.get("completion_tokens")
     return "ok", text, usage.get("prompt_tokens"), usage.get("completion_tokens")

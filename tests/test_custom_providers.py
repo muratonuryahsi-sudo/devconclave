@@ -197,3 +197,81 @@ def test_unknown_provider_in_tier_still_rejected(tmp_path):
     f.write_text('[tiers]\nstrong = ["deepseek:chat"]\n')
     with pytest.raises(p.ConfigError):
         p.load_config(f)
+
+
+# ---------- review findings ----------
+
+@pytest.mark.parametrize("url", ["http://localhost@evil.example/v1", "http://localhost.evil.example/v1",
+                                 "http://127.0.0.1.evil.example/v1", "https://user:pw@api.example.com/v1",
+                                 "ftp://localhost/v1"])
+def test_base_url_tricks_rejected(tmp_path, url):
+    f = tmp_path / "c.toml"
+    f.write_text(f'[providers.x]\ntype = "openai"\nbase_url = "{url}"\n[tiers]\nstrong = ["x:m"]\n')
+    with pytest.raises(p.ConfigError):
+        p.load_config(f)
+
+
+@pytest.mark.parametrize("url", ["http://localhost:11434/v1", "http://127.0.0.1:1234/v1", "http://[::1]:8080/v1",
+                                 "https://api.deepseek.com/v1"])
+def test_base_url_allowed(tmp_path, url):
+    f = tmp_path / "c.toml"
+    f.write_text(f'[providers.x]\ntype = "openai"\nbase_url = "{url}"\n[tiers]\nstrong = ["x:m"]\n')
+    p.load_config(f)
+
+
+def test_placeholders_in_prompt_are_not_replaced(tmp_path):
+    cfg = _project(tmp_path, '''
+[providers.qwen]
+type = "command"
+command = ["qwen", "-p", "{prompt}", "--model", "{model}"]
+
+[tiers]
+cheap = ["qwen:qwen3-coder"]
+''')
+    seen = []
+    run = lambda cmd, **kw: seen.append(cmd) or subprocess.CompletedProcess(cmd, 0, "ok", "")
+    p.call("cheap", "Check the {model} and {prompt_file} placeholders", [], cfg, tmp_path, runner=run)
+    assert "Check the {model} and {prompt_file} placeholders" in seen[0][2]
+
+
+@pytest.mark.parametrize("reply", [
+    {"choices": [{"message": {"content": [{"text": "ok"}]}}]},
+    {"choices": [{"message": {"content": "ok"}}], "usage": []},
+    {"choices": "nope"},
+])
+def test_odd_api_answers_fall_back(tmp_path, api, reply):
+    FakeAPI.reply = reply
+    cfg = _project(tmp_path, f'''
+[providers.a]
+type = "openai"
+base_url = "{api}"
+
+[tiers]
+independent = ["a:m", "copilot:auto"]
+''')
+    run = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "copilot ok", "")
+    res = p.call("independent", "R", [], cfg, tmp_path, runner=run)
+    assert res.text in ("ok", "copilot ok")
+
+
+def test_relative_command_path_is_resolved(tmp_path, monkeypatch):
+    monkeypatch.setattr(p.shutil, "which", lambda name: None)
+    (tmp_path / "bin").mkdir()
+    tool = tmp_path / "bin" / "tool"
+    tool.write_text("#!/bin/sh\necho ok\n")
+    tool.chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+    cfg = _project(tmp_path, '[providers.t]\ntype = "command"\ncommand = ["./bin/tool", "{prompt}"]\n'
+                             '[tiers]\ncheap = ["t:x"]\n')
+    seen = []
+    run = lambda cmd, **kw: seen.append(cmd) or subprocess.CompletedProcess(cmd, 0, "ok", "")
+    p.call("cheap", "R", [], cfg, tmp_path, runner=run)
+    assert seen[0][0] == str(tool.resolve())
+
+
+@pytest.mark.parametrize("value", ["[]", "false", '"x"'])
+def test_falsy_providers_value_rejected(tmp_path, value):
+    f = tmp_path / "c.toml"
+    f.write_text(f'providers = {value}\n[tiers]\nstrong = ["claude:opus"]\n')
+    with pytest.raises(p.ConfigError):
+        p.load_config(f)
