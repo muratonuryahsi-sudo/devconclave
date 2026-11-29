@@ -98,6 +98,8 @@ class Config:
     max_external_calls: int = DEFAULT_MAX_CALLS
     timeout_seconds: int = DEFAULT_TIMEOUT
     cli: dict[str, str] = field(default_factory=dict)  # provider -> path override
+    tests: str | None = None  # shell command that runs the project's tests
+    max_rounds: int = 3       # code <-> failing tests loops per ticket
 
 
 def parse_target(spec: str) -> Target:
@@ -126,15 +128,20 @@ def load_config(path: Path) -> Config:
     try:
         max_calls = int(budget.get("max_external_calls", DEFAULT_MAX_CALLS))
         timeout = int(budget.get("timeout_seconds", DEFAULT_TIMEOUT))
+        max_rounds = int(budget.get("max_rounds", 3))
     except (TypeError, ValueError) as e:
         raise ConfigError(f"[budget] values must be integers: {e}") from e
-    if max_calls < 0 or timeout <= 0:
-        raise ConfigError("[budget] needs max_external_calls >= 0 and timeout_seconds > 0")
+    if max_calls < 0 or timeout <= 0 or max_rounds < 1:
+        raise ConfigError("[budget] needs max_external_calls >= 0, timeout_seconds > 0, max_rounds >= 1")
+    tests = data.get("tests")
+    if tests is not None and (not isinstance(tests, str) or not tests.strip()):
+        raise ConfigError("tests must be a non-empty shell command string")
     cli = data.get("cli") or {}
     if not isinstance(cli, dict) or not all(k in PROVIDERS and isinstance(v, str) for k, v in cli.items()):
         raise ConfigError(f"[cli] must map providers ({', '.join(PROVIDERS)}) to executable paths")
     return Config(tiers=tiers, blocked=DEFAULT_BLOCKED + blocked,
-                  max_external_calls=max_calls, timeout_seconds=timeout, cli=dict(cli))
+                  max_external_calls=max_calls, timeout_seconds=timeout, cli=dict(cli),
+                  tests=tests, max_rounds=max_rounds)
 
 
 def _version_key(path: Path) -> tuple[int, ...]:
@@ -242,13 +249,18 @@ def work_dir(root: Path) -> Path:
     return Path(git).resolve() / "devconclave" if git else root / ".devconclave-work"
 
 
-def _take_budget(root: Path, ticket: str | None, limit: int) -> None:
-    if not ticket:
-        return
+def ticket_dir(root: Path, ticket: str) -> Path:
+    """Per-ticket folder inside the work dir; the key can never escape it."""
     safe = re.sub(r"[^A-Za-z0-9_.-]", "_", ticket)
     if not safe.strip("."):
         raise ConfigError(f"invalid ticket key '{ticket}'")
-    state = work_dir(root) / safe / "budget.json"
+    return work_dir(root) / safe
+
+
+def _take_budget(root: Path, ticket: str | None, limit: int) -> None:
+    if not ticket:
+        return
+    state = ticket_dir(root, ticket) / "budget.json"
     state.parent.mkdir(parents=True, exist_ok=True)
     with open(state.with_suffix(".lock"), "w") as lock:  # parallel calls (poker) must not lose counts
         if fcntl:

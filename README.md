@@ -128,7 +128,7 @@ Only one subscription? Then *independent* falls back to the same model with a **
 ## 🚀 Setup
 
 > [!IMPORTANT]
-> `review` works. `develop` and `sprint-plan` are next.
+> `review` and `develop` work. `sprint-plan` is next.
 
 ```text
 /plugin install devconclave --marketplace muratonuryahsi-sudo/devconclave
@@ -165,6 +165,15 @@ timeout_seconds = 180
 
 `context.py` builds a small bundle (diff without lockfiles and secrets, PR text, linked issues, CI status), a model of another provider reviews it, Claude reviews with full repo access, then every outside finding is checked against the code before you see it. Comments only – nothing is posted or changed unless you ask.
 
+### Implement a ticket
+
+```text
+/devconclave:develop PROJ-42
+/devconclave:develop "Add a slugify helper. Acceptance criteria: ..."
+```
+
+`triage.py` sizes the ticket by rules (story points, migrations, security, new interfaces). Small tasks are done directly. Normal and large ones get a spec, stop for your approval, then a `test-writer` agent writes failing tests from the spec, an `implementer` agent makes them pass (max. 3 rounds, counted by `checks.py`), and the diff gets an independent review before the PR. You merge.
+
 ### Provider layer
 
 `scripts/providers.py` is the single gateway to other models. Skills call it like this:
@@ -187,7 +196,7 @@ It builds a self-contained prompt, runs the CLI in an empty temp folder, falls b
 - [x] Design and model research
 - [x] Provider layer with isolation, fallback and per-ticket budget
 - [x] `review` – your own review plus an independent model, findings verified and merged
-- [ ] `develop` (small → normal → large)
+- [x] `develop` – rule-based triage, spec + approval, tests first (own agent), implementer agent, max. 3 fix rounds, independent review
 - [ ] `sprint-plan` with context, poker and capacity scripts
 - [ ] Real-world test: token use with vs. without devconclave
 - [ ] English design doc, Codex variant via `AGENTS.md`

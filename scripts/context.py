@@ -84,12 +84,17 @@ def _unquote(path: str) -> str:
 
 def _section_name(part: str) -> str:
     lines = part.splitlines()
+    header_lines = []
+    for line in lines[1:10]:
+        if line.startswith(("@@", "GIT binary patch", "Binary files")):
+            break
+        header_lines.append(line)
     for prefix, side in (("+++ ", "b/"), ("--- ", "a/")):
-        for line in lines[1:8]:
+        for line in header_lines:
             if line.startswith(prefix) and line[4:] != "/dev/null":
                 name = _unquote(line[4:])
                 return name[2:] if name.startswith(side) else name
-    for line in lines[1:8]:  # pure rename/copy: no +++ line
+    for line in header_lines:  # pure rename/copy: no +++ line
         for marker in ("rename to ", "copy to "):
             if line.startswith(marker):
                 return _unquote(line[len(marker):])
@@ -102,6 +107,8 @@ def _all_names(part: str) -> set[str]:
     """Every path a diff section touches: old and new name of renames/copies."""
     names = {_section_name(part)}
     for line in part.splitlines()[1:10]:
+        if line.startswith(("@@", "GIT binary patch", "Binary files")):
+            break  # hunk content starts: "--- x" there is a removed line, not a path
         for marker, side in (("--- ", "a/"), ("+++ ", "b/"), ("rename from ", ""), ("rename to ", ""),
                              ("copy from ", ""), ("copy to ", "")):
             if line.startswith(marker) and line[len(marker):] != "/dev/null":
